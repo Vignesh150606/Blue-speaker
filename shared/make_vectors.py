@@ -24,6 +24,20 @@ def packet(kind, counter, key, body):
 
 def text(s): b = s.encode(); return bytes([len(b)]) + b
 
+def base45(data):
+    alphabet = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ $%*+-./:"
+    out = ""
+    for i in range(0, len(data), 2):
+        part = data[i:i + 2]
+        value = int.from_bytes(part, "big")
+        for _ in range(len(part) + 1):
+            out += alphabet[value % 45]
+            value //= 45
+    return out
+
+assert base45(b"Hello!!") == "%69 VD92EX0"  # the example in RFC 9285
+code = "BSPK1:" + base45(laptop_id + secret + (47801).to_bytes(2, "big") + bytes([192, 168, 1, 5, 10, 0, 0, 2]))
+
 pcm = b"".join((((i * 37) % 65536) - 32768).to_bytes(2, "little", signed=True) for i in range(480))
 v = dict(secret=secret, laptopId=laptop_id, phoneId=phone_id, phoneNonce=phone_nonce, laptopNonce=laptop_nonce,
     keyId=key_id, helloKey=hkdf(secret, b"", "hello"), welcomeKey=hkdf(secret, b"", "welcome"),
@@ -35,5 +49,5 @@ v = dict(secret=secret, laptopId=laptop_id, phoneId=phone_id, phoneNonce=phone_n
     status=packet(0x11, 3, to_phone, (9).to_bytes(8, "big") + b"\x01" + (123456789).to_bytes(8, "big")),
     ping=packet(0x20, 1, to_laptop, (123456789).to_bytes(8, "big") + (80).to_bytes(2, "big")),
     resend=packet(0x21, 2, to_laptop, (5).to_bytes(8, "big") + b"\x02" + (300).to_bytes(8, "big") + b"\x01"))
-out = {k: x.hex() for k, x in v.items()} | {"session": session, "phoneName": "Asha’s phone", "laptopName": "LAPTOP-1"}
+out = {k: x.hex() for k, x in v.items()} | {"session": session, "phoneName": "Asha’s phone", "laptopName": "LAPTOP-1", "pairingCode": code}
 pathlib.Path(__file__).with_name("protocol-vectors.json").write_text(json.dumps(out, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")

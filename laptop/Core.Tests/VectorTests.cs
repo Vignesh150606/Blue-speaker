@@ -33,6 +33,10 @@ public class VectorTests
     }
 
     [Fact]
+    public void PairingCode() => Assert.Equal(V.GetProperty("pairingCode").GetString(),
+        Protocol.PairingCode(Hex("laptopId"), Hex("secret"), 47801, [[192, 168, 1, 5], [10, 0, 0, 2]]));
+
+    [Fact]
     public void SessionPackets()
     {
         using var toPhone = new PacketCipher(Session, Hex("toPhoneKey"));

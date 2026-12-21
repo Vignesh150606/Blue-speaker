@@ -1,0 +1,69 @@
+import 'package:flutter/services.dart';
+
+enum Phase { off, searching, reconnecting, connected }
+
+enum Mode { video, music }
+
+enum Problem { laptopQuit, anotherPhone, removed, unknownKey, laptopIsNewer, laptopIsOlder, notFound }
+
+enum PairResult { ok, notOurs, newerVersion }
+
+typedef Laptop = ({String id, String name});
+
+/// Loudness from 0 to 1, delay behind the laptop, and how often the sound has stopped.
+typedef Meter = ({double level, int delayMs, int interruptions});
+
+class SpeakerState {
+  const SpeakerState({this.phase = Phase.off, this.laptop = '', this.held = false, this.problem});
+
+  final Phase phase;
+  final String laptop;
+
+  /// Quiet because of a call, another app or unplugged headphones.
+  final bool held;
+  final Problem? problem;
+}
+
+/// Talks to the Kotlin side, which does all the real work.
+class Speaker {
+  static const _calls = MethodChannel('bluespeaker');
+  static const _states = EventChannel('bluespeaker/state');
+  static const _meter = EventChannel('bluespeaker/meter');
+
+  Stream<SpeakerState> get states => _states.receiveBroadcastStream().map((event) {
+    final map = event as Map;
+    return SpeakerState(
+      phase: _parse(Phase.values, map['phase'] as String)!,
+      laptop: map['laptop'] as String,
+      held: map['held'] as bool,
+      problem: _parse(Problem.values, map['problem'] as String?),
+    );
+  });
+
+  Stream<Meter> get meter => _meter.receiveBroadcastStream().map((event) {
+    final list = event as List;
+    return (level: list[0] as double, delayMs: list[1] as int, interruptions: list[2] as int);
+  });
+
+  Future<List<Laptop>> laptops() async {
+    final list = await _calls.invokeListMethod<Map<Object?, Object?>>('laptops');
+    return [for (final item in list!) (id: item['id'] as String, name: item['name'] as String)];
+  }
+
+  Future<PairResult> pair(String code) async =>
+      _parse(PairResult.values, await _calls.invokeMethod<String>('pair', code))!;
+
+  Future<void> connect(String id) => _calls.invokeMethod('connect', id);
+  Future<void> disconnect() => _calls.invokeMethod('disconnect');
+  Future<void> resume() => _calls.invokeMethod('resume');
+  Future<void> forget(String id) => _calls.invokeMethod('forget', id);
+  Future<Mode> mode() async => _parse(Mode.values, await _calls.invokeMethod<String>('mode'))!;
+  Future<void> setMode(Mode mode) => _calls.invokeMethod('setMode', mode.name.toUpperCase());
+
+  /// Kotlin writes LAPTOP_QUIT where Dart writes laptopQuit.
+  static T? _parse<T extends Enum>(List<T> values, String? name) {
+    if (name == null) return null;
+    final plain = name.replaceAll('_', '').toLowerCase();
+    return values.firstWhere((value) => value.name.toLowerCase() == plain);
+  }
+}

@@ -21,6 +21,14 @@ HELLO therefore gets an attacker nothing, not even the encrypted stream.
 The phone sends HELLO to the addresses from the QR code and to wherever a BEACON
 came from. The second path is the one that gets through Windows Firewall.
 
+## The QR code
+
+`BSPK1:` followed by this data in Base45 (RFC 9285):
+
+laptop id (16), secret (32), port (2), then up to four IPv4 addresses (4 each).
+
+QR codes store Base45's characters compactly, so the code stays at 37 by 37 squares.
+
 ## Keys
 
 The QR code holds a random 32-byte secret, used by one phone only. Everything else

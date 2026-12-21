@@ -79,14 +79,8 @@ public sealed class SpeakerServer : IDisposable
     }
 
     /// <summary>What the QR code says.</summary>
-    public string PairingUri()
-    {
-        string addresses = string.Join(',', NetworkAddresses.Find().Take(5).Select(a => a.Address));
-        return $"bluespeaker://pair?v={Protocol.Version}&id={Base64Url(_options.LaptopId)}&k={Base64Url(PairingSecret)}" +
-            $"&p={Port}&a={addresses}&n={Uri.EscapeDataString(_options.LaptopName)}";
-    }
-
-    static string Base64Url(byte[] bytes) => Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+    public string PairingCode() => Protocol.PairingCode(_options.LaptopId, PairingSecret, Port,
+        NetworkAddresses.Find().Take(4).Select(a => a.Address.GetAddressBytes()));
 
     public void Disconnect() => End(ByeReason.Quit);
 

@@ -1,0 +1,7 @@
+<!-- A speaker cone: ring and dust cap. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+    <path android:strokeColor="#FFFFFF" android:strokeWidth="2.4"
+        android:pathData="M12,2.8a9.2,9.2 0 1,1 0,18.4a9.2,9.2 0 1,1 0,-18.4z"/>
+    <path android:fillColor="#FFFFFF" android:pathData="M12,8a4,4 0 1,1 0,8a4,4 0 1,1 0,-8z"/>
+</vector>

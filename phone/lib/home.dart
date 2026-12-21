@@ -1,0 +1,448 @@
+import 'dart:async';
+import 'dart:math';
+
+import 'package:material_ui/material_ui.dart';
+
+import 'grille.dart';
+import 'scan.dart';
+import 'speaker.dart';
+import 'style.dart';
+
+const websiteAddress = 'blue-speaker.vercel.app';
+
+class HomeScreen extends StatefulWidget {
+  const HomeScreen({super.key, required this.speaker});
+
+  final Speaker speaker;
+
+  @override
+  State<HomeScreen> createState() => _HomeScreenState();
+}
+
+class _HomeScreenState extends State<HomeScreen> {
+  late final AppLifecycleListener _lifecycle;
+  StreamSubscription<SpeakerState>? _states;
+  StreamSubscription<Meter>? _meterReadings;
+  SpeakerState _state = const SpeakerState();
+  Mode _mode = Mode.video;
+  List<Laptop>? _laptops;
+  double _level = 0;
+  final _delayMs = ValueNotifier<int?>(null);
+  bool _visible = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _lifecycle = AppLifecycleListener(
+      onShow: () => _setVisible(true),
+      onHide: () => _setVisible(false),
+    );
+    _states = widget.speaker.states.listen((state) {
+      setState(() => _state = state);
+      _readMeter();
+      _loadLaptops();
+    });
+    _loadLaptops();
+    widget.speaker.mode().then((mode) => mounted ? setState(() => _mode = mode) : null);
+  }
+
+  void _setVisible(bool visible) {
+    _visible = visible;
+    _readMeter();
+  }
+
+  /// Watches the loudness only while someone can see it.
+  void _readMeter() {
+    if (_visible && _state.phase == Phase.connected) {
+      _meterReadings ??= widget.speaker.meter.listen((meter) {
+        _level = meter.level;
+        // Rounded and smoothed, because a number that flickers cannot be read.
+        final old = _delayMs.value;
+        final smooth = old == null ? meter.delayMs : old + ((meter.delayMs - old) * 0.05).round();
+        if (old == null || (smooth - old).abs() >= 1) _delayMs.value = smooth;
+      });
+    } else {
+      _meterReadings?.cancel();
+      _meterReadings = null;
+      _level = 0;
+      _delayMs.value = null;
+    }
+  }
+
+  Future<void> _loadLaptops() async {
+    final laptops = await widget.speaker.laptops();
+    if (mounted) setState(() => _laptops = laptops);
+  }
+
+  @override
+  void dispose() {
+    _lifecycle.dispose();
+    _states?.cancel();
+    _meterReadings?.cancel();
+    _delayMs.dispose();
+    super.dispose();
+  }
+
+  void _scan() => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => ScanScreen(speaker: widget.speaker)));
+
+  Future<void> _forget(Laptop laptop) async {
+    final sure = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        backgroundColor: Shade.paper,
+        title: Text('Forget ${laptop.name}?', style: Lettering.strong.copyWith(color: Shade.text, fontSize: 20)),
+        content: Text('To use it again, scan its code.', style: Lettering.body.copyWith(color: Shade.text)),
+        actions: [
+          TextButton(
+            style: TextButton.styleFrom(foregroundColor: Shade.text),
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Keep'),
+          ),
+          TextButton(
+            style: TextButton.styleFrom(foregroundColor: Shade.grille),
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Forget'),
+          ),
+        ],
+      ),
+    );
+    if (sure != true) return;
+    await widget.speaker.forget(laptop.id);
+    await _loadLaptops();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final phase = _state.phase;
+    final grille = Grille(
+      level: phase == Phase.connected ? () => _level : null,
+      searching: phase == Phase.searching || phase == Phase.reconnecting,
+    );
+    final controls = switch (phase) {
+      Phase.connected => _Playing(
+        state: _state,
+        mode: _mode,
+        delayMs: _delayMs,
+        onMode: (mode) {
+          setState(() => _mode = mode);
+          widget.speaker.setMode(mode);
+        },
+        onResume: widget.speaker.resume,
+        onDisconnect: widget.speaker.disconnect,
+      ),
+      Phase.searching || Phase.reconnecting => _Searching(
+        key: ValueKey(phase),
+        state: _state,
+        onCancel: widget.speaker.disconnect,
+      ),
+      Phase.off => _Off(
+        problem: _state.problem,
+        laptop: _state.laptop,
+        laptops: _laptops,
+        onScan: _scan,
+        onConnect: (laptop) => widget.speaker.connect(laptop.id),
+        onForget: _forget,
+      ),
+    };
+
+    return Scaffold(
+      body: LayoutBuilder(
+        builder: (context, box) {
+          final padded = SafeArea(
+            top: false,
+            child: Padding(padding: const EdgeInsets.fromLTRB(24, 0, 24, 20), child: controls),
+          );
+          if (box.maxWidth > box.maxHeight) {
+            return Row(
+              children: [
+                SizedBox(width: box.maxHeight, child: grille),
+                Expanded(child: Center(child: SingleChildScrollView(child: padded))),
+              ],
+            );
+          }
+          // The grille is wider than the phone, as if the whole phone were a piece cut from a speaker.
+          final size = box.maxWidth * 1.16;
+          final share = MediaQuery.textScalerOf(context).scale(1) > 1.2 ? 0.3 : 0.54; // leave room for large text
+          return SingleChildScrollView(
+            child: ConstrainedBox(
+              constraints: BoxConstraints(minHeight: box.maxHeight),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  SizedBox(
+                    height: min(box.maxHeight * share, size * 0.96),
+                    child: ClipRect(
+                      child: OverflowBox(
+                        alignment: const Alignment(0, 0.7),
+                        maxWidth: size,
+                        minWidth: size,
+                        maxHeight: size,
+                        minHeight: size,
+                        child: grille,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 24),
+                  padded,
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _Off extends StatelessWidget {
+  const _Off({
+    required this.problem,
+    required this.laptop,
+    required this.laptops,
+    required this.onScan,
+    required this.onConnect,
+    required this.onForget,
+  });
+
+  final Problem? problem;
+  final String laptop;
+  final List<Laptop>? laptops;
+  final VoidCallback onScan;
+  final ValueChanged<Laptop> onConnect;
+  final ValueChanged<Laptop> onForget;
+
+  (String, String) get _words => switch (problem) {
+    null when laptops?.isEmpty ?? true => (
+      'Make this phone your laptop\u2019s speaker',
+      'Open Blue Speaker on your laptop, then scan the code it shows.',
+    ),
+    null => ('Choose a laptop', 'Blue Speaker has to be open on it.'),
+    Problem.notFound => (
+      'Could not find $laptop',
+      'Check that Blue Speaker is open on the laptop and that both are on the same Wi-Fi. '
+          'College and caf\u00e9 Wi-Fi often keeps devices apart. If so, connect the laptop to this phone\u2019s hotspot.',
+    ),
+    Problem.laptopQuit => ('$laptop disconnected', 'Open Blue Speaker on the laptop to play again.'),
+    Problem.anotherPhone => ('Another phone took over', '$laptop plays through one phone at a time.'),
+    Problem.removed || Problem.unknownKey => ('$laptop forgot this phone', 'Scan its code to connect again.'),
+    Problem.laptopIsNewer => ('Update this app', '$laptop has a newer Blue Speaker. Get the update from $websiteAddress.'),
+    Problem.laptopIsOlder => ('Update the laptop', '$laptop has an older Blue Speaker. Get the update from $websiteAddress.'),
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    final (title, body) = _words;
+    final known = laptops ?? const [];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _Title(title),
+        const SizedBox(height: 10),
+        Text(body, style: Lettering.body),
+        const SizedBox(height: 20),
+        for (final item in known) _LaptopRow(laptop: item, onConnect: () => onConnect(item), onForget: () => onForget(item)),
+        if (known.isNotEmpty) const SizedBox(height: 12),
+        FilledButton(onPressed: onScan, child: Text(known.isEmpty ? 'Scan code' : 'Scan another laptop')),
+        if (known.isEmpty) ...[
+          const SizedBox(height: 14),
+          Text('Get the laptop app at $websiteAddress', style: Lettering.body.copyWith(fontSize: 15)),
+        ],
+      ],
+    );
+  }
+}
+
+class _Title extends StatelessWidget {
+  const _Title(this.text);
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    header: true,
+    liveRegion: true,
+    child: Text(
+      text,
+      style: Lettering.title,
+      // Already large. Growing it as much as the other text would break names in the middle.
+      textScaler: MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.15),
+    ),
+  );
+}
+
+class _LaptopRow extends StatelessWidget {
+  const _LaptopRow({required this.laptop, required this.onConnect, required this.onForget});
+
+  final Laptop laptop;
+  final VoidCallback onConnect;
+  final VoidCallback onForget;
+
+  @override
+  Widget build(BuildContext context) => DecoratedBox(
+    decoration: const BoxDecoration(border: Border(top: BorderSide(color: Shade.hole))),
+    child: Row(
+      children: [
+        Expanded(
+          child: InkWell(
+            onTap: onConnect,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 18),
+              child: Text(laptop.name, style: Lettering.strong.copyWith(fontSize: 19), overflow: TextOverflow.ellipsis),
+            ),
+          ),
+        ),
+        TextButton(
+          onPressed: onForget,
+          style: TextButton.styleFrom(foregroundColor: Shade.felt),
+          child: Text('Forget', semanticsLabel: 'Forget ${laptop.name}'),
+        ),
+      ],
+    ),
+  );
+}
+
+class _Searching extends StatefulWidget {
+  const _Searching({super.key, required this.state, required this.onCancel});
+
+  final SpeakerState state;
+  final VoidCallback onCancel;
+
+  @override
+  State<_Searching> createState() => _SearchingState();
+}
+
+class _SearchingState extends State<_Searching> {
+  late final Timer _timer;
+  bool _slow = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _timer = Timer(const Duration(seconds: 8), () => setState(() => _slow = true));
+  }
+
+  @override
+  void dispose() {
+    _timer.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final again = widget.state.phase == Phase.reconnecting;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _Title(again ? 'Reconnecting to ${widget.state.laptop}' : 'Looking for ${widget.state.laptop}'),
+        const SizedBox(height: 10),
+        Text(
+          _slow
+              ? 'Still looking. If this is college or caf\u00e9 Wi-Fi, connect the laptop to this phone\u2019s hotspot instead.'
+              : 'This usually takes a second or two.',
+          style: Lettering.body,
+        ),
+        const SizedBox(height: 24),
+        FilledButton(onPressed: widget.onCancel, child: const Text('Cancel')),
+      ],
+    );
+  }
+}
+
+class _Playing extends StatelessWidget {
+  const _Playing({
+    required this.state,
+    required this.mode,
+    required this.delayMs,
+    required this.onMode,
+    required this.onResume,
+    required this.onDisconnect,
+  });
+
+  final SpeakerState state;
+  final Mode mode;
+  final ValueNotifier<int?> delayMs;
+  final ValueChanged<Mode> onMode;
+  final VoidCallback onResume;
+  final VoidCallback onDisconnect;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Row(
+        children: [
+          Container(
+            width: 12,
+            height: 12,
+            decoration: BoxDecoration(color: state.held ? Shade.hole : Shade.lamp, shape: BoxShape.circle),
+          ),
+          const SizedBox(width: 10),
+          Text(state.held ? 'Paused on this phone' : 'Playing sound from', style: Lettering.body),
+        ],
+      ),
+      const SizedBox(height: 6),
+      _Title(state.laptop),
+      const SizedBox(height: 8),
+      if (state.held)
+        const Text('Another app, a call or unplugged headphones paused it.', style: Lettering.body)
+      else
+        ValueListenableBuilder(
+          valueListenable: delayMs,
+          builder: (_, ms, _) => Text(ms == null ? '' : 'About $ms ms behind the laptop', style: Lettering.body),
+        ),
+      const SizedBox(height: 20),
+      if (state.held)
+        FilledButton(onPressed: onResume, child: const Text('Resume'))
+      else
+        _ModeSwitch(mode: mode, onMode: onMode),
+      const SizedBox(height: 10),
+      Center(child: TextButton(onPressed: onDisconnect, child: const Text('Disconnect'))),
+    ],
+  );
+}
+
+/// Two choices that say what they are good for, instead of a buffer size in milliseconds.
+class _ModeSwitch extends StatelessWidget {
+  const _ModeSwitch({required this.mode, required this.onMode});
+
+  final Mode mode;
+  final ValueChanged<Mode> onMode;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    decoration: BoxDecoration(color: Shade.hole, borderRadius: BorderRadius.circular(10)),
+    padding: const EdgeInsets.all(4),
+    child: Row(
+      children: [
+        for (final (value, name, detail) in const [
+          (Mode.video, 'Video', 'Less delay'),
+          (Mode.music, 'Music', 'Fewer gaps'),
+        ])
+          Expanded(
+            child: Semantics(
+              selected: value == mode,
+              button: true,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => onMode(value),
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 160),
+                  padding: const EdgeInsets.symmetric(vertical: 10),
+                  decoration: BoxDecoration(
+                    color: value == mode ? Shade.paper : Shade.hole,
+                    borderRadius: BorderRadius.circular(7),
+                  ),
+                  child: Column(
+                    children: [
+                      Text(name, style: Lettering.strong.copyWith(color: value == mode ? Shade.text : Shade.paper)),
+                      Text(detail, style: Lettering.body.copyWith(fontSize: 14, color: value == mode ? Shade.text : Shade.felt)),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+      ],
+    ),
+  );
+}

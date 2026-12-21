@@ -61,6 +61,9 @@ class Playout(mode: Mode = Mode.VIDEO) {
     /** Loudness of what is playing, from 0 to 1. */
     @Volatile var level = 0f; private set
 
+    /** True when there is nothing to play, so the audio hardware can rest. */
+    val isEmpty: Boolean @Synchronized get() = !playing && end == next
+
     val targetMs: Int get() = mode.bufferMs + extraMs
 
     /** Forgets everything waiting. Called for each new connection, whose counters start at 0. */

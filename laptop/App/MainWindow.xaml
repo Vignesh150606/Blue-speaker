@@ -1,0 +1,63 @@
+<Window x:Class="BlueSpeaker.App.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="clr-namespace:BlueSpeaker.App"
+        Title="Blue Speaker" Icon="icon.ico" Width="900" Height="560" MinWidth="760" MinHeight="500"
+        Background="{StaticResource GrilleBrush}" FontFamily="{StaticResource TextFont}"
+        WindowStartupLocation="CenterScreen" UseLayoutRounding="True" TextOptions.TextFormattingMode="Ideal">
+  <Grid Margin="36,32">
+    <Grid.ColumnDefinitions>
+      <ColumnDefinition Width="1.15*"/>
+      <ColumnDefinition Width="44"/>
+      <ColumnDefinition Width="*"/>
+    </Grid.ColumnDefinitions>
+
+    <Border x:Name="CodePlate" Background="{StaticResource PaperBrush}" CornerRadius="18" Padding="42"
+            HorizontalAlignment="Center" VerticalAlignment="Center">
+      <local:HoleCode x:Name="Code" AutomationProperties.Name="Pairing code for the Blue Speaker phone app"/>
+    </Border>
+    <local:Grille x:Name="Grille" Visibility="Collapsed"/>
+
+    <ScrollViewer Grid.Column="2" VerticalScrollBarVisibility="Auto" VerticalAlignment="Center" Focusable="False">
+      <StackPanel>
+        <StackPanel x:Name="WaitingPanel">
+          <TextBlock x:Name="WaitingTitle" Style="{StaticResource Title}" Text="Scan this with your phone"/>
+          <TextBlock x:Name="WaitingText" Style="{StaticResource Body}" Margin="0,10,0,0"/>
+          <StackPanel x:Name="PhonesPanel" Margin="0,22,0,0">
+            <TextBlock Style="{StaticResource Body}" Text="These phones can connect without scanning:"/>
+            <ItemsControl x:Name="PhoneList" Margin="0,8,0,0">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                  <Border BorderBrush="{StaticResource HoleBrush}" BorderThickness="0,1,0,0" Padding="0,4">
+                    <DockPanel>
+                      <Button DockPanel.Dock="Right" Style="{StaticResource QuietButton}" Content="Forget" Click="OnForget"/>
+                      <TextBlock Text="{Binding Name}" Foreground="{StaticResource PaperBrush}" FontSize="16" FontWeight="SemiBold"
+                                 VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                    </DockPanel>
+                  </Border>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </StackPanel>
+        </StackPanel>
+
+        <StackPanel x:Name="PlayingPanel" Visibility="Collapsed">
+          <StackPanel Orientation="Horizontal">
+            <Ellipse Width="12" Height="12" Fill="{StaticResource LampBrush}" VerticalAlignment="Center"/>
+            <TextBlock Style="{StaticResource Body}" Margin="10,0,0,0" Text="Playing on"/>
+          </StackPanel>
+          <TextBlock x:Name="PhoneName" Style="{StaticResource Title}" Margin="0,4,0,0"
+                     AutomationProperties.LiveSetting="Polite"/>
+          <TextBlock Style="{StaticResource Body}" Margin="0,10,0,0"
+                     Text="Set the volume with the buttons on the phone. You can minimise this window, but keep it open."/>
+          <Button Style="{StaticResource MainButton}" Content="Disconnect" HorizontalAlignment="Left" Margin="0,22,0,0" Click="OnDisconnect"/>
+        </StackPanel>
+
+        <CheckBox x:Name="MuteSwitch" Style="{StaticResource Switch}" Margin="0,26,0,0" Click="OnMuteSwitch"
+                  Content="Mute this laptop while the phone plays"/>
+        <TextBlock x:Name="Problem" Style="{StaticResource Body}" Margin="0,18,0,0" Visibility="Collapsed"
+                   Foreground="{StaticResource PaperBrush}" FontWeight="SemiBold" AutomationProperties.LiveSetting="Assertive"/>
+      </StackPanel>
+    </ScrollViewer>
+  </Grid>
+</Window>

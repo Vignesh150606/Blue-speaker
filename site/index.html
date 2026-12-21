@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Blue Speaker: use your phone as your laptop’s speaker</title>
+<meta name="description" content="A free app that plays your Windows laptop’s sound on your Android phone over Wi-Fi.">
+<meta name="theme-color" content="#2348C7">
+<link rel="icon" href="icon.png">
+<link rel="preload" href="fonts/ArchivoExpanded-ExtraBold.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+<script src="page.js" defer></script>
+</head>
+<body>
+
+<header class="hero">
+  <canvas id="speaker" aria-hidden="true"></canvas>
+  <div class="hero-text">
+    <h1>Make your phone your laptop’s speaker</h1>
+    <p>Blue Speaker plays whatever your Windows laptop is playing on your Android phone, over Wi-Fi. It is free and needs no account.</p>
+    <p class="downloads">
+      <a class="button for-laptop" href="https://github.com/Vignesh150606/Blue-speaker/releases/latest/download/BlueSpeaker.exe">Download for Windows</a>
+      <a class="button for-phone" href="https://github.com/Vignesh150606/Blue-speaker/releases/latest/download/BlueSpeaker.apk">Download for Android</a>
+    </p>
+    <p class="needs">You need both: one on the laptop, one on the phone. Works with 64-bit Windows 10 and 11, and Android 8 or newer.</p>
+  </div>
+</header>
+
+<main>
+  <section>
+    <h2>Set it up</h2>
+    <ol class="steps">
+      <li>
+        <h3>Open it on the laptop</h3>
+        <p class="on-phone">Go to <b>blue-speaker.vercel.app</b> on the laptop.</p>
+        <p>Download the Windows app and open it. There is nothing to install.</p>
+        <p>Windows may say it protected your PC, because the app is new and not signed with a paid certificate. Choose <b>More info</b>, then <b>Run anyway</b>.</p>
+      </li>
+      <li>
+        <h3>Install it on the phone</h3>
+        <img class="qr" src="qr.svg" width="148" height="148" alt="QR code that opens this page on your phone">
+        <p class="on-laptop">Scan this with the phone’s camera to open this page there, then download the Android app.</p>
+        <p>Android asks before it installs apps from outside the Play Store. Allow it for your browser this once.</p>
+      </li>
+      <li>
+        <h3>Scan the laptop’s code</h3>
+        <p>In the phone app, choose <b>Scan code</b> and point it at the laptop. Play something, and it comes out of the phone.</p>
+        <p>You scan each laptop only once. After that, choose it from the list on the phone.</p>
+      </li>
+    </ol>
+  </section>
+
+  <section class="help">
+    <h2>If it will not connect</h2>
+    <dl>
+      <dt>Use the same network</dt>
+      <dd>The laptop and the phone have to be on the same Wi-Fi, and Blue Speaker has to stay open on the laptop.</dd>
+      <dt>College, office or café Wi-Fi</dt>
+      <dd>These networks often stop devices from reaching each other. Turn on the phone’s hotspot and connect the laptop to it. The laptop’s internet then uses your mobile data, but the sound itself does not.</dd>
+      <dt>VPN</dt>
+      <dd>A VPN on either device can hide it from the other. Pause it and try again.</dd>
+      <dt>The sound breaks up</dt>
+      <dd>Choose <b>Music</b> in the phone app. It waits a little longer before playing, which covers gaps in weak Wi-Fi. <b>Video</b> keeps the delay short, so that lips and voices match.</dd>
+    </dl>
+  </section>
+
+  <section class="privacy">
+    <h2>Where your sound goes</h2>
+    <p>Straight from the laptop to the phone, encrypted with a key that only those two have. It does not pass through a server, and nothing is recorded. The apps collect nothing about you.</p>
+    <p>You can <a href="https://github.com/Vignesh150606/Blue-speaker">read the source code</a>, and compare your downloads with the checksums on the <a href="https://github.com/Vignesh150606/Blue-speaker/releases/latest">release page</a>.</p>
+  </section>
+</main>
+
+<footer>
+  <p>Set in Archivo, used under the <a href="fonts/OFL.txt">SIL Open Font License</a>.</p>
+</footer>
+
+</body>
+</html>

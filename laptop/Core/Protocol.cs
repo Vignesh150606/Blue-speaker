@@ -34,6 +34,28 @@ public static class Protocol
     public static byte[] SetupPacket(byte type, ReadOnlySpan<byte> rest = default) =>
         [.. Magic, Version, type, .. rest];
 
+    /// <summary>
+    /// The text for the QR code. Base45 uses only characters that QR codes store compactly,
+    /// which keeps the code coarse enough to scan from a distance.
+    /// </summary>
+    public static string PairingCode(byte[] laptopId, byte[] secret, int port, IEnumerable<byte[]> addresses) =>
+        $"BSPK{Version}:" + Base45([.. laptopId, .. secret, (byte)(port >> 8), (byte)port, .. addresses.SelectMany(a => a)]);
+
+    /// <summary>RFC 9285: every two bytes become three characters.</summary>
+    static string Base45(byte[] data)
+    {
+        const string alphabet = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ $%*+-./:";
+        var text = new StringBuilder();
+        for (int i = 0; i < data.Length; i += 2)
+        {
+            bool pair = i + 1 < data.Length;
+            int value = pair ? data[i] * 256 + data[i + 1] : data[i];
+            text.Append(alphabet[value % 45]).Append(alphabet[value / 45 % 45]);
+            if (pair) text.Append(alphabet[value / 2025]);
+        }
+        return text.ToString();
+    }
+
     /// <summary>Returns the packet type, or 0 if this is not a setup packet.</summary>
     public static byte SetupType(ReadOnlySpan<byte> packet, out byte version)
     {

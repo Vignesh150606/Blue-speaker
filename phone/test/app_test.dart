@@ -1,0 +1,188 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:math';
+import 'dart:ui' as ui;
+
+import 'package:blue_speaker/main.dart';
+import 'package:blue_speaker/speaker.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+
+class FakeSpeaker implements Speaker {
+  FakeSpeaker({this.saved = const [], this.first = const SpeakerState()});
+
+  List<Laptop> saved;
+  final SpeakerState first;
+  final calls = <String>[];
+  final stateEvents = StreamController<SpeakerState>.broadcast();
+  final meterEvents = StreamController<Meter>.broadcast();
+
+  @override
+  Stream<SpeakerState> get states async* {
+    yield first;
+    yield* stateEvents.stream;
+  }
+
+  @override
+  Stream<Meter> get meter => meterEvents.stream;
+  @override
+  Future<List<Laptop>> laptops() async => saved;
+  @override
+  Future<Mode> mode() async => Mode.video;
+  @override
+  Future<PairResult> pair(String code) async => PairResult.ok;
+  @override
+  Future<void> connect(String id) async => calls.add('connect $id');
+  @override
+  Future<void> disconnect() async => calls.add('disconnect');
+  @override
+  Future<void> resume() async => calls.add('resume');
+  @override
+  Future<void> setMode(Mode mode) async => calls.add('mode ${mode.name}');
+  @override
+  Future<void> forget(String id) async {
+    calls.add('forget $id');
+    saved = saved.where((laptop) => laptop.id != id).toList();
+  }
+}
+
+const asus = (id: 'a', name: 'VIGNESH');
+const connected = SpeakerState(phase: Phase.connected, laptop: 'VIGNESH');
+
+/// Set SCREENSHOTS to a folder to save what each test shows.
+Future<void> shoot(WidgetTester tester, String name) async {
+  final folder = Platform.environment['SCREENSHOTS'];
+  if (folder == null) return;
+  final boundary = tester.renderObject<RenderRepaintBoundary>(find.byKey(const ValueKey('shot')));
+  await tester.runAsync(() async {
+    final image = await boundary.toImage(pixelRatio: 2);
+    final data = await image.toByteData(format: ui.ImageByteFormat.png);
+    File('$folder/$name.png').writeAsBytesSync(data!.buffer.asUint8List());
+  });
+}
+
+Future<void> show(WidgetTester tester, FakeSpeaker speaker, {Size size = const Size(390, 844), double textScale = 1}) async {
+  tester.view.physicalSize = size;
+  tester.view.devicePixelRatio = 1;
+  tester.platformDispatcher.textScaleFactorTestValue = textScale;
+  addTearDown(tester.view.reset);
+  addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+  await tester.pumpWidget(RepaintBoundary(key: const ValueKey('shot'), child: BlueSpeakerApp(speaker: speaker)));
+  await tester.pump();
+  await tester.pump();
+}
+
+void main() {
+  setUpAll(() async {
+    for (final (family, files) in [
+      ('Archivo', ['Archivo-Regular', 'Archivo-SemiBold']),
+      ('Archivo Expanded', ['ArchivoExpanded-ExtraBold']),
+    ]) {
+      final loader = FontLoader(family);
+      for (final file in files) {
+        loader.addFont(rootBundle.load('assets/fonts/$file.ttf'));
+      }
+      await loader.load();
+    }
+  });
+
+  testWidgets('first start explains what to do', (tester) async {
+    await show(tester, FakeSpeaker());
+    expect(find.text('Scan code'), findsOneWidget);
+    expect(find.textContaining('Get the laptop app at'), findsOneWidget);
+    await shoot(tester, 'phone-first');
+  });
+
+  testWidgets('a saved laptop connects with one tap', (tester) async {
+    final speaker = FakeSpeaker(saved: [asus, (id: 'b', name: 'Lab PC 14')]);
+    await show(tester, speaker);
+    await shoot(tester, 'phone-choose');
+    await tester.tap(find.text('VIGNESH'));
+    expect(speaker.calls, ['connect a']);
+  });
+
+  testWidgets('forgetting asks first', (tester) async {
+    final speaker = FakeSpeaker(saved: [asus]);
+    await show(tester, speaker);
+    await tester.tap(find.text('Forget'));
+    await tester.pumpAndSettle();
+    expect(speaker.calls, isEmpty);
+    await tester.tap(find.widgetWithText(TextButton, 'Forget').last);
+    await tester.pumpAndSettle();
+    expect(speaker.calls, ['forget a']);
+    expect(find.text('Scan code'), findsOneWidget);
+  });
+
+  testWidgets('playing shows the delay and switches mode', (tester) async {
+    final speaker = FakeSpeaker(saved: [asus], first: connected);
+    await show(tester, speaker);
+    for (var i = 0; i < 40; i++) {
+      speaker.meterEvents.add((level: 0.16 + 0.15 * sin(i / 2.2), delayMs: 112, interruptions: 0));
+      await tester.pump(const Duration(milliseconds: 34));
+    }
+    expect(find.text('About 112 ms behind the laptop'), findsOneWidget);
+    await shoot(tester, 'phone-playing');
+    await tester.tap(find.text('Music'));
+    await tester.tap(find.text('Disconnect'));
+    expect(speaker.calls, ['mode music', 'disconnect']);
+  });
+
+  testWidgets('paused by a call offers to resume', (tester) async {
+    final speaker = FakeSpeaker(first: const SpeakerState(phase: Phase.connected, laptop: 'VIGNESH', held: true));
+    await show(tester, speaker);
+    await tester.tap(find.text('Resume'));
+    expect(speaker.calls, ['resume']);
+    await shoot(tester, 'phone-held');
+  });
+
+  testWidgets('a slow search suggests the hotspot', (tester) async {
+    final speaker = FakeSpeaker(first: const SpeakerState(phase: Phase.searching, laptop: 'VIGNESH'));
+    await show(tester, speaker);
+    expect(find.textContaining('hotspot'), findsNothing);
+    await tester.pump(const Duration(seconds: 9));
+    expect(find.textContaining('hotspot'), findsOneWidget);
+    for (var i = 0; i < 16; i++) {
+      await tester.pump(const Duration(milliseconds: 34));
+    }
+    await shoot(tester, 'phone-searching');
+  });
+
+  testWidgets('every problem says what happened, even on a small phone with large text', (tester) async {
+    for (final problem in Problem.values) {
+      await show(
+        tester,
+        FakeSpeaker(saved: [asus], first: SpeakerState(laptop: 'VIGNESH', problem: problem)),
+        size: const Size(320, 568),
+        textScale: 1.6,
+      );
+      expect(tester.takeException(), isNull, reason: problem.name);
+      if (problem == Problem.notFound) await shoot(tester, 'phone-small-problem');
+      await tester.pumpWidget(const SizedBox());
+    }
+  });
+
+  testWidgets('sideways fits', (tester) async {
+    await show(tester, FakeSpeaker(saved: [asus], first: connected), size: const Size(780, 360));
+    expect(tester.takeException(), isNull);
+    await shoot(tester, 'phone-sideways');
+  });
+
+  test('names from Kotlin are understood', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockStreamHandler(
+      const EventChannel('bluespeaker/state'),
+      MockStreamHandler.inline(
+        onListen: (_, events) {
+          for (final name in ['LAPTOP_QUIT', 'ANOTHER_PHONE', 'REMOVED', 'UNKNOWN_KEY', 'LAPTOP_IS_NEWER', 'LAPTOP_IS_OLDER', 'NOT_FOUND']) {
+            events.success({'phase': 'OFF', 'laptop': 'X', 'held': false, 'problem': name});
+          }
+          events.endOfStream();
+        },
+      ),
+    );
+    expect((await Speaker().states.toList()).map((state) => state.problem), Problem.values);
+  });
+}

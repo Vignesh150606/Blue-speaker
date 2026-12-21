@@ -46,17 +46,15 @@ class ProtocolTest {
     }
 
     @Test fun pairingCodes() {
-        val id = "AAAAAAAAAAAAAAAAAAAAAA"
-        val key = "A".repeat(42) + "A"
-        val good = PairingCode.parse("bluespeaker://pair?v=1&id=$id&k=$key&p=47801&a=192.168.1.5,10.0.0.2&n=Asha%27s%20laptop")
-        val code = assertIs<PairingCode.Valid>(good).code
-        assertEquals("Asha's laptop", code.name)
+        val good = field("pairingCode")
+        val code = assertIs<PairingCode.Valid>(PairingCode.parse(good)).code
+        assertContentEquals(hex("laptopId"), code.laptopId)
+        assertContentEquals(hex("secret"), code.secret)
         assertEquals(listOf("192.168.1.5", "10.0.0.2"), code.addresses)
-        assertIs<PairingCode.NewerVersion>(PairingCode.parse("bluespeaker://pair?v=2&x=1"))
-        for (bad in listOf("", "https://example.com", "bluespeaker://pair?v=1", "bluespeaker://pair?v=1&id=$id&k=AAAA&p=1&a=",
-            "bluespeaker://pair?v=1&id=$id&k=$key&p=99999&a=1.2.3.4")) assertIs<PairingCode.NotOurs>(PairingCode.parse(bad), bad)
-        // Host names are dropped, so a code cannot make the phone look up an internet address.
-        val named = PairingCode.parse("bluespeaker://pair?v=1&id=$id&k=$key&p=1&a=evil.example,10.0.0.2")
-        assertEquals(listOf("10.0.0.2"), assertIs<PairingCode.Valid>(named).code.addresses)
+        assertEquals(47801, code.port)
+        assertIs<PairingCode.NewerVersion>(PairingCode.parse("BSPK2:ANYTHING"))
+        for (bad in listOf("", "https://example.com", "BSPK1:", "BSPK1:ABC", good.dropLast(1), good + "0", good.replace('0', 'a'), "BSPK1:" + ":".repeat(87))) {
+            assertIs<PairingCode.NotOurs>(PairingCode.parse(bad), bad)
+        }
     }
 }

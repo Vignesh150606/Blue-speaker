@@ -1,3 +1,9 @@
 bin/
 obj/
 *.wav
+
+# Local tool settings
+.claude/
+
+# Finished apps
+/out/

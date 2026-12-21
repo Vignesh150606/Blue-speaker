@@ -17,9 +17,9 @@ private class LossySocket(private val loss: Double) : DatagramSocket(null as jav
     }
 }
 
-/** Plays from a real laptop program into a WAV file. Arguments: file holding the pairing link, wav, seconds, loss, clock ppm. */
+/** Plays from a real laptop program into a WAV file. Arguments: file holding the pairing code, wav, seconds, loss, clock ppm. */
 fun main(args: Array<String>) {
-    val code = (PairingCode.parse(File(args[0]).readText().trim()) as PairingCode.Valid).code
+    val code = (PairingCode.parse(File(args[0]).readText()) as PairingCode.Valid).code
     val seconds = args[2].toInt()
     val loss = args[3].toDouble()
     val ppm = args[4].toDouble()
@@ -31,7 +31,7 @@ fun main(args: Array<String>) {
         override fun onConnected(laptopName: String, address: InetSocketAddress) = say("connected to $laptopName at $address")
         override fun onStopped(reason: StopReason) = say("stopped: $reason")
     }
-    val laptop = Laptop(code.laptopId, code.secret, code.name, code.addresses, code.port)
+    val laptop = Laptop(code.laptopId, code.secret, "laptop", code.addresses, code.port)
     val client = SpeakerClient(laptop, ByteArray(16) { 5 }, "Test harness", playout, listener, openSocket = {
         LossySocket(loss).apply { reuseAddress = true; receiveBufferSize = 512 * 1024; bind(InetSocketAddress(0)) }
     })

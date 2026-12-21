@@ -1,21 +1,80 @@
-# Blue-speaker
+# Blue Speaker
 
-Use your phone as a speaker for your laptop, over Wi-Fi.
+Use your Android phone as a speaker for your Windows laptop, over Wi-Fi or the phone's
+hotspot. Encrypted, free, and without an account.
 
-**Status:** phase 1. The laptop program can record system audio to a file.
-Nothing is sent to a phone yet.
+**Status:** both apps work together in tests on one laptop. Playback on a real phone still
+has to be checked.
 
-## Record laptop audio (Windows)
+## How it works
 
-Needs the [.NET 10 SDK](https://dotnet.microsoft.com/download).
-
-```powershell
-dotnet run --project laptop/CaptureToWav -- capture.wav --seconds 10
+```
+LAPTOP                                              PHONE
+Windows sound ─► capture ─► encrypt ══ Wi-Fi ══► decrypt ─► buffer ─► speaker
 ```
 
-Leave out `--seconds` to record until Ctrl+C. Use `--device "name"` to record an
-output other than the Windows default.
+1. The laptop program copies the sound that Windows is playing.
+2. It sends the copy in small encrypted packets, 200 a second.
+3. The phone holds back a few of them to even out the Wi-Fi, then plays them.
+
+| Folder | What is in it |
+|---|---|
+| `laptop/Core` | Capture, encryption and sending (C#) |
+| `laptop/App` | The Windows app |
+| `phone/lib` | The phone's screens (Flutter) |
+| `phone/android/engine` | Receiving, decrypting and buffering (Kotlin, no Android needed) |
+| `phone/android/app` | The Android service that plays the sound |
+| `site` | The website |
+| `shared` | Example packets that both sides are tested against |
+| `design` | Fonts, and scripts that draw the icons and the website's images |
+
+`laptop/CaptureToWav` records the laptop's sound to a file, and `laptop/Headless` runs the
+sender without a window. Both are for testing.
+
+## Build
+
+The laptop app needs the [.NET 10 SDK](https://dotnet.microsoft.com/download):
+
+```powershell
+dotnet publish laptop/App -c Release -o out
+```
+
+The phone app needs [Flutter](https://docs.flutter.dev/get-started/install) 3.50 or newer:
+
+```powershell
+cd phone
+flutter build apk --release --target-platform android-arm,android-arm64
+```
+
+Without `phone/android/key.properties`, the APK is signed with a debug key. It runs, but
+cannot update an installed release.
+
+The website is plain files. Open `site/index.html`.
+
+## Test
+
+```powershell
+dotnet test --project laptop/Core.Tests -c Release
+```
+
+```powershell
+cd phone; flutter test
+```
+
+```powershell
+cd phone/android; ./gradlew :engine:test
+```
 
 ## Decisions
 
-- [1. Capture laptop audio with WASAPI loopback](docs/decisions/0001-laptop-audio-capture.md)
+Why it is built this way, and what was rejected:
+
+1. [Capture laptop audio with WASAPI loopback](docs/decisions/0001-laptop-audio-capture.md)
+2. [A laptop program and a Flutter app, joined by the network](docs/decisions/0002-apps-and-languages.md)
+3. [UDP, with the laptop calling out first](docs/decisions/0003-finding-and-sending.md)
+4. [Uncompressed sound and a buffer the user can choose](docs/decisions/0004-sound-quality-and-delay.md)
+5. [Pair with a QR code, encrypt everything](docs/decisions/0005-pairing-and-encryption.md)
+6. [How the two apps look and behave](docs/decisions/0006-the-apps.md)
+7. [A static page on Vercel, downloads on GitHub](docs/decisions/0007-website-and-downloads.md)
+
+The packets are described in [docs/protocol.md](docs/protocol.md).

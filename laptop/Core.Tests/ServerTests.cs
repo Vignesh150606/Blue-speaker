@@ -250,11 +250,10 @@ public sealed class ServerTests : IDisposable
     }
 
     [Fact]
-    public void PairingCodeHoldsWhatThePhoneNeeds()
+    public void PairingCodeStaysCompact()
     {
-        string uri = _server.PairingUri();
-        Assert.StartsWith("bluespeaker://pair?v=1&id=AAAA", uri);
-        Assert.Contains($"&p={_server.Port}&a=", uri);
-        Assert.InRange(uri.Length, 100, 300);
+        // 122 characters is the most that fits in a 37 by 37 code.
+        Assert.Matches("^BSPK1:[0-9A-Z $%*+./:-]+$", _server.PairingCode());
+        Assert.InRange(_server.PairingCode().Length, 80, 122);
     }
 }

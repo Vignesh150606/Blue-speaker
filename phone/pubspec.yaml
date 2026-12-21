@@ -10,6 +10,7 @@ dependencies:
   flutter:
     sdk: flutter
   material_ui: ^1.1.0
+  mobile_scanner: ^7.5.1
 
 dev_dependencies:
   flutter_test:
@@ -18,3 +19,15 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  assets:
+    - assets/fonts/OFL.txt
+  fonts:
+    - family: Archivo
+      fonts:
+        - asset: assets/fonts/Archivo-Regular.ttf
+        - asset: assets/fonts/Archivo-SemiBold.ttf
+          weight: 600
+    - family: Archivo Expanded
+      fonts:
+        - asset: assets/fonts/ArchivoExpanded-ExtraBold.ttf
+          weight: 800

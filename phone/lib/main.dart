@@ -1,16 +1,31 @@
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'home.dart';
+import 'speaker.dart';
+import 'style.dart';
+
 void main() {
-  runApp(const MainApp());
+  LicenseRegistry.addLicense(() async* {
+    yield LicenseEntryWithLineBreaks(['Archivo'], await rootBundle.loadString('assets/fonts/OFL.txt'));
+  });
+  runApp(BlueSpeakerApp(speaker: Speaker()));
 }
 
-class MainApp extends StatelessWidget {
-  const MainApp({super.key});
+class BlueSpeakerApp extends StatelessWidget {
+  const BlueSpeakerApp({super.key, required this.speaker});
+
+  final Speaker speaker;
 
   @override
-  Widget build(BuildContext context) {
-    return const MaterialApp(
-      home: Scaffold(body: Center(child: Text('Hello World!'))),
-    );
-  }
+  Widget build(BuildContext context) => AnnotatedRegion(
+    value: SystemUiOverlayStyle.light,
+    child: MaterialApp(
+      title: 'Blue Speaker',
+      debugShowCheckedModeBanner: false,
+      theme: appTheme(),
+      home: HomeScreen(speaker: speaker),
+    ),
+  );
 }

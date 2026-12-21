@@ -1,0 +1,104 @@
+package io.github.vignesh150606.bluespeaker
+
+import android.Manifest
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.EventChannel
+import io.flutter.plugin.common.MethodChannel
+import io.github.vignesh150606.bluespeaker.engine.Laptop
+import io.github.vignesh150606.bluespeaker.engine.Mode
+import io.github.vignesh150606.bluespeaker.engine.PairingCode
+
+/** Connects the Flutter screens to the speaker. */
+class MainActivity : FlutterActivity() {
+    private val main = Handler(Looper.getMainLooper())
+    private val settings by lazy { getSharedPreferences("settings", MODE_PRIVATE) }
+
+    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        super.configureFlutterEngine(flutterEngine)
+        val messenger = flutterEngine.dartExecutor.binaryMessenger
+        Speaker.playout.mode = Mode.valueOf(settings.getString("mode", null) ?: Mode.VIDEO.name)
+
+        MethodChannel(messenger, "bluespeaker").setMethodCallHandler { call, result ->
+            when (call.method) {
+                "laptops" -> result.success(LaptopStore.get(this).all().map { mapOf("id" to LaptopStore.encode(it.id), "name" to it.name) })
+                "pair" -> result.success(pair(call.arguments as String))
+                "connect" -> {
+                    val laptop = LaptopStore.get(this).find(call.arguments as String)
+                    if (laptop != null) start(laptop)
+                    result.success(laptop != null)
+                }
+                "disconnect" -> { SpeakerService.disconnect(this); result.success(null) }
+                "resume" -> { SpeakerService.resume(this); result.success(null) }
+                "forget" -> { LaptopStore.get(this).remove(call.arguments as String); result.success(null) }
+                "mode" -> result.success(Speaker.playout.mode.name)
+                "setMode" -> {
+                    val mode = Mode.valueOf(call.arguments as String)
+                    Speaker.playout.mode = mode
+                    settings.edit().putString("mode", mode.name).apply()
+                    result.success(null)
+                }
+                else -> result.notImplemented()
+            }
+        }
+
+        EventChannel(messenger, "bluespeaker/state").setStreamHandler(object : EventChannel.StreamHandler {
+            override fun onListen(arguments: Any?, events: EventChannel.EventSink) {
+                Speaker.onChange = { events.success(describe(it)) }
+                events.success(describe(Speaker.state))
+            }
+
+            override fun onCancel(arguments: Any?) {
+                Speaker.onChange = null
+            }
+        })
+
+        // Loudness and delay, 30 times a second while the screen wants them.
+        EventChannel(messenger, "bluespeaker/meter").setStreamHandler(object : EventChannel.StreamHandler {
+            private var tick: Runnable? = null
+
+            override fun onListen(arguments: Any?, events: EventChannel.EventSink) {
+                tick = object : Runnable {
+                    override fun run() {
+                        val output = Speaker.output
+                        val delay = Speaker.playout.bufferedMs + (output?.latencyMs ?: 0) + LAPTOP_DELAY_MS
+                        events.success(listOf((output?.level ?: 0f).toDouble(), delay, Speaker.playout.interruptions))
+                        main.postDelayed(this, 33)
+                    }
+                }.also(main::post)
+            }
+
+            override fun onCancel(arguments: Any?) {
+                tick?.let(main::removeCallbacks)
+            }
+        })
+    }
+
+    private fun describe(state: Speaker.State) = mapOf(
+        "phase" to state.phase.name, "laptop" to state.laptop, "held" to state.held, "problem" to state.problem,
+    )
+
+    private fun pair(text: String): String = when (val result = PairingCode.parse(text)) {
+        PairingCode.NotOurs -> "NOT_OURS"
+        PairingCode.NewerVersion -> "NEWER_VERSION"
+        is PairingCode.Valid -> {
+            val code = result.code
+            start(Laptop(code.laptopId, code.secret, "your laptop", code.addresses, code.port))
+            "OK"
+        }
+    }
+
+    private fun start(laptop: Laptop) {
+        // Only affects whether the "playing" notification is visible, so the answer is not needed.
+        if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
+        SpeakerService.connect(this, laptop)
+    }
+
+    private companion object {
+        /** Measured: Windows hands over sound about 27 ms after playing it. */
+        const val LAPTOP_DELAY_MS = 27
+    }
+}

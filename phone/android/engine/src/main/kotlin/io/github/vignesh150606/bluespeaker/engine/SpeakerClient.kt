@@ -9,6 +9,7 @@ import java.net.SocketTimeoutException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.security.SecureRandom
+import java.util.concurrent.CountDownLatch
 
 /** A laptop this phone has paired with. */
 class Laptop(val id: ByteArray, val secret: ByteArray, val name: String, val addresses: List<String>, val port: Int)
@@ -41,6 +42,7 @@ class SpeakerClient(
     private val targets = LinkedHashSet<InetSocketAddress>().apply {
         laptop.addresses.forEach { add(InetSocketAddress(InetAddress.getByName(it), laptop.port)) }
     }
+    private val finished = CountDownLatch(1)
     @Volatile private var stopped = false
     @Volatile var roundTripMs = -1; private set
 
@@ -48,8 +50,19 @@ class SpeakerClient(
         stopped = true
     }
 
+    /** Waits for [run] to return, so that only one connection feeds the playout at a time. */
+    fun join() = finished.await()
+
     /** Runs until [stop] is called or the connection ends for good. */
     fun run() {
+        try {
+            keepConnected()
+        } finally {
+            finished.countDown()
+        }
+    }
+
+    private fun keepConnected() {
         var again = false
         while (!stopped) {
             listener.onSearching(again)

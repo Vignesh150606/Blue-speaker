@@ -1,10 +1,7 @@
 package io.github.vignesh150606.bluespeaker.engine
 
-import java.net.URI
-import java.net.URLDecoder
 import java.nio.ByteBuffer
 import java.security.GeneralSecurityException
-import java.util.Base64
 import javax.crypto.Cipher
 import javax.crypto.Mac
 import javax.crypto.spec.GCMParameterSpec
@@ -137,32 +134,46 @@ class PacketCipher(private val sessionId: Int, key: ByteArray) {
         GCMParameterSpec(128, ByteBuffer.allocate(Protocol.NONCE).put(type.toByte()).put(ByteArray(3)).putLong(counter).array())
 }
 
-/** What a laptop's QR code says. */
-class PairingCode(val laptopId: ByteArray, val secret: ByteArray, val name: String, val addresses: List<String>, val port: Int) {
+/** What a laptop's QR code says. The laptop's name comes later, once connected. */
+class PairingCode(val laptopId: ByteArray, val secret: ByteArray, val addresses: List<String>, val port: Int) {
     sealed interface Result
     class Valid(val code: PairingCode) : Result
     data object NotOurs : Result
     data object NewerVersion : Result
 
     companion object {
-        private val IPV4 = Regex("""\d{1,3}(\.\d{1,3}){3}""")
+        private const val ALPHABET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ \$%*+-./:"
 
         fun parse(text: String): Result {
-            if (!text.startsWith("bluespeaker://pair?")) return NotOurs
-            return try {
-                val fields = URI(text).rawQuery.split('&').associate {
-                    it.substringBefore('=') to URLDecoder.decode(it.substringAfter('=', ""), "UTF-8")
-                }
-                if (fields["v"] != Protocol.VERSION.toString()) return NewerVersion
-                val id = Base64.getUrlDecoder().decode(fields.getValue("id"))
-                val secret = Base64.getUrlDecoder().decode(fields.getValue("k"))
-                val port = fields.getValue("p").toInt()
-                val addresses = fields["a"].orEmpty().split(',').filter { IPV4.matches(it) }
-                if (id.size != 16 || secret.size != 32 || port !in 1..65535) return NotOurs
-                Valid(PairingCode(id, secret, fields["n"].orEmpty().take(64).ifBlank { "Laptop" }, addresses, port))
-            } catch (_: Exception) {
-                NotOurs
+            val version = Regex("BSPK(\\d+):").matchAt(text, 0) ?: return NotOurs
+            if (version.groupValues[1] != Protocol.VERSION.toString()) return NewerVersion
+            val data = base45(text.substring(version.value.length)) ?: return NotOurs
+            if (data.size < 50 || (data.size - 50) % 4 != 0) return NotOurs
+            val port = ByteBuffer.wrap(data, 48, 2).short.toInt() and 0xffff
+            val addresses = (50 until data.size step 4).map { at ->
+                (at until at + 4).joinToString(".") { (data[it].toInt() and 0xff).toString() }
             }
+            if (port == 0) return NotOurs
+            return Valid(PairingCode(data.copyOf(16), data.copyOfRange(16, 48), addresses, port))
+        }
+
+        /** RFC 9285. Null if [text] is not valid. */
+        private fun base45(text: String): ByteArray? {
+            val out = ByteBuffer.allocate(text.length)
+            for (part in text.chunked(3)) {
+                var value = 0
+                for (char in part.reversed()) {
+                    val digit = ALPHABET.indexOf(char)
+                    if (digit < 0) return null
+                    value = value * 45 + digit
+                }
+                when {
+                    part.length == 3 && value <= 0xffff -> out.putShort(value.toShort())
+                    part.length == 2 && value <= 0xff -> out.put(value.toByte())
+                    else -> return null
+                }
+            }
+            return out.array().copyOf(out.position())
         }
     }
 }
