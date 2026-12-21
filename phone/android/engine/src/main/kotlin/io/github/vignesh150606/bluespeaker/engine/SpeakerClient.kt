@@ -1,0 +1,250 @@
+package io.github.vignesh150606.bluespeaker.engine
+
+import java.io.IOException
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.SocketTimeoutException
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.security.SecureRandom
+
+/** A laptop this phone has paired with. */
+class Laptop(val id: ByteArray, val secret: ByteArray, val name: String, val addresses: List<String>, val port: Int)
+
+enum class StopReason { LAPTOP_QUIT, ANOTHER_PHONE, REMOVED, UNKNOWN_KEY, LAPTOP_IS_NEWER, LAPTOP_IS_OLDER, NOT_FOUND }
+
+interface SpeakerListener {
+    /** Looking for the laptop. [again] is true if it was connected a moment ago. */
+    fun onSearching(again: Boolean)
+    fun onConnected(laptopName: String, address: InetSocketAddress)
+    fun onStopped(reason: StopReason)
+}
+
+/** Finds a paired laptop, connects, and keeps [playout] supplied until told to stop. */
+class SpeakerClient(
+    private val laptop: Laptop,
+    private val phoneId: ByteArray,
+    private val phoneName: String,
+    private val playout: Playout,
+    private val listener: SpeakerListener,
+    /** Opens a socket that can reach the given addresses. Android may need to pick the right network. */
+    private val openSocket: (List<InetAddress>) -> DatagramSocket = Companion::openLocalSocket,
+    private val giveUpAfterMs: Long = 60_000,
+) {
+    private val random = SecureRandom()
+    private val keyId = Protocol.keyId(laptop.secret)
+    private val helloKey = Protocol.derive(laptop.secret, ByteArray(0), "hello")
+    private val welcomeKey = Protocol.derive(laptop.secret, ByteArray(0), "welcome")
+    private val buffer = ByteArray(2048)
+    private val targets = LinkedHashSet<InetSocketAddress>().apply {
+        laptop.addresses.forEach { add(InetSocketAddress(InetAddress.getByName(it), laptop.port)) }
+    }
+    @Volatile private var stopped = false
+    @Volatile var roundTripMs = -1; private set
+
+    fun stop() {
+        stopped = true
+    }
+
+    /** Runs until [stop] is called or the connection ends for good. */
+    fun run() {
+        var again = false
+        while (!stopped) {
+            listener.onSearching(again)
+            val session = connect() ?: return
+            again = true
+            listener.onConnected(session.laptopName, session.address)
+            try {
+                val reason = session.play()
+                if (reason != null) {
+                    listener.onStopped(reason)
+                    return
+                }
+            } catch (_: IOException) {
+                // The network changed under us. Look again.
+            } finally {
+                session.socket.close()
+            }
+        }
+    }
+
+    // ---- Finding the laptop ----
+
+    private fun connect(): Session? {
+        val startedAt = now()
+        var unknownSince = 0L
+        while (!stopped) {
+            // A fresh socket now and then, in case the phone joined another network meanwhile.
+            val socket = try {
+                openSocket(targets.map { it.address })
+            } catch (_: IOException) {
+                Thread.sleep(500)
+                if (now() - startedAt > giveUpAfterMs) break
+                continue
+            }
+            var keep = false
+            try {
+                socket.soTimeout = 50
+                val phoneNonce = ByteArray(16).also(random::nextBytes)
+                val body = Protocol.helloBody(phoneNonce, phoneId, phoneName)
+                val hello = Protocol.sealSetup(Protocol.HELLO, keyId, helloKey, ByteArray(12).also(random::nextBytes), body)
+                val roundEnds = now() + 4000
+                var nextHello = 0L
+
+                while (!stopped && now() < roundEnds) {
+                    if (now() >= nextHello) {
+                        nextHello = now() + 300
+                        for (target in targets) send(socket, hello, target)
+                    }
+                    val (packet, from) = receive(socket) ?: continue
+                    when (Protocol.setupType(packet)) {
+                        Protocol.BEACON -> if (packet.size == 22 && packet.copyOfRange(6, 22).contentEquals(laptop.id)) {
+                            // Answering a beacon at once is what gets through the laptop's firewall.
+                            targets.add(from)
+                            send(socket, hello, from)
+                        }
+                        Protocol.WELCOME -> {
+                            val welcome = Protocol.openSetup(packet, welcomeKey)?.let(Protocol::readWelcome) ?: continue
+                            if (!welcome.phoneNonce.contentEquals(phoneNonce)) continue
+                            keep = true
+                            return Session(socket, from, welcome)
+                        }
+                        Protocol.UNKNOWN_KEY -> {
+                            // Anyone could send this, so believe it only if nothing better arrives.
+                            if (unknownSince == 0L) unknownSince = now()
+                            if (now() - unknownSince > 3000) return fail(StopReason.UNKNOWN_KEY)
+                        }
+                        Protocol.WRONG_VERSION -> return fail(
+                            if (packet[4] > Protocol.VERSION) StopReason.LAPTOP_IS_NEWER else StopReason.LAPTOP_IS_OLDER,
+                        )
+                    }
+                }
+            } catch (_: IOException) {
+                Thread.sleep(200) // the network dropped: try again with a new socket
+            } finally {
+                if (!keep) socket.close()
+            }
+            if (now() - startedAt > giveUpAfterMs) break
+        }
+        return if (stopped) null else fail(StopReason.NOT_FOUND)
+    }
+
+    private fun fail(reason: StopReason): Session? {
+        listener.onStopped(reason)
+        return null
+    }
+
+    // ---- Playing ----
+
+    private inner class Session(val socket: DatagramSocket, val address: InetSocketAddress, welcome: Protocol.Welcome) {
+        val laptopName = welcome.name
+        private val salt = welcome.phoneNonce + welcome.laptopNonce
+        private val incoming = PacketCipher(welcome.sessionId, Protocol.derive(laptop.secret, salt, "laptop to phone"))
+        private val outgoing = PacketCipher(welcome.sessionId, Protocol.derive(laptop.secret, salt, "phone to laptop"))
+        private var pings = 0L
+        private var resends = 0L
+        private var byes = 0L
+        private var lastStatus = -1L
+
+        /** Returns why the laptop ended the session, or null if the connection was lost or [stop] was called. */
+        fun play(): StopReason? {
+            playout.reset()
+            socket.soTimeout = 10
+            var lastHeard = now()
+            var nextPing = 0L
+            while (!stopped) {
+                val time = now()
+                if (time >= nextPing) {
+                    nextPing = time + 500
+                    val body = ByteBuffer.allocate(10).putLong(time).putShort(playout.bufferedMs.coerceIn(0, 65535).toShort())
+                    send(socket, outgoing.seal(Protocol.PING, pings++, body.array()), address)
+                }
+                val lost = playout.missing(time)
+                if (lost.isNotEmpty()) requestAgain(lost)
+                if (time - lastHeard > 3000) return null
+
+                val (packet, _) = receive(socket) ?: continue
+                val opened = incoming.open(packet) ?: continue
+                lastHeard = now()
+                when (opened.type) {
+                    Protocol.AUDIO -> onAudio(opened)
+                    Protocol.STATUS -> onStatus(opened)
+                    Protocol.BYE -> return when (opened.body.firstOrNull()?.toInt()) {
+                        2 -> StopReason.ANOTHER_PHONE
+                        3 -> StopReason.REMOVED
+                        else -> StopReason.LAPTOP_QUIT
+                    }
+                }
+            }
+            repeat(3) { send(socket, outgoing.seal(Protocol.PHONE_BYE, byes++, ByteArray(0)), address) }
+            return null
+        }
+
+        private fun onAudio(packet: PacketCipher.Opened) {
+            val samples = ShortArray(packet.body.size / 2)
+            if (samples.isNotEmpty() && samples.size != Protocol.SAMPLES_PER_PACKET) return
+            ByteBuffer.wrap(packet.body).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(samples)
+            playout.put(packet.counter, samples)
+        }
+
+        private fun onStatus(packet: PacketCipher.Opened) {
+            if (packet.counter <= lastStatus || packet.body.size < 17) return
+            lastStatus = packet.counter
+            val body = ByteBuffer.wrap(packet.body)
+            playout.status(body.long, body.get().toInt() == 1)
+            val pingTime = body.long
+            if (pingTime != 0L) roundTripMs = (now() - pingTime).toInt()
+        }
+
+        private fun requestAgain(lost: List<Long>) {
+            val body = ByteBuffer.allocate(32 * 9)
+            var i = 0
+            while (i < lost.size && body.hasRemaining()) {
+                var count = 1
+                while (i + count < lost.size && count < 255 && lost[i + count] == lost[i] + count) count++
+                body.putLong(lost[i]).put(count.toByte())
+                i += count
+            }
+            send(socket, outgoing.seal(Protocol.RESEND, resends++, body.array().copyOf(body.position())), address)
+        }
+    }
+
+    // ---- Sockets ----
+
+    private fun send(socket: DatagramSocket, packet: ByteArray, to: InetSocketAddress) {
+        try {
+            socket.send(DatagramPacket(packet, packet.size, to))
+        } catch (_: IOException) {
+            // One address may be unreachable while another works. Everything here is repeated.
+        }
+    }
+
+    private fun receive(socket: DatagramSocket): Pair<ByteArray, InetSocketAddress>? {
+        val packet = DatagramPacket(buffer, buffer.size)
+        return try {
+            socket.receive(packet)
+            buffer.copyOf(packet.length) to InetSocketAddress(packet.address, packet.port)
+        } catch (_: SocketTimeoutException) {
+            null
+        }
+    }
+
+    companion object {
+        private fun now() = System.nanoTime() / 1_000_000
+
+        /** Listens on the beacon port if it is free. Any other port can still connect directly. */
+        fun openLocalSocket(@Suppress("UNUSED_PARAMETER") targets: List<InetAddress>): DatagramSocket {
+            val socket = DatagramSocket(null)
+            socket.reuseAddress = true
+            socket.receiveBufferSize = 512 * 1024
+            try {
+                socket.bind(InetSocketAddress(Protocol.BEACON_PORT))
+            } catch (_: IOException) {
+                socket.bind(InetSocketAddress(0))
+            }
+            return socket
+        }
+    }
+}

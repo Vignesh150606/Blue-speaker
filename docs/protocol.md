@@ -1,0 +1,70 @@
+# Protocol, version 1
+
+How the laptop and the phone talk. Everything is UDP. Integers are big-endian;
+audio samples are little-endian, because both devices already use that order.
+
+## Connecting
+
+```
+LAPTOP                                          PHONE
+BEACON  broadcast to port 47800, every second ─►
+        ◄──────────────────────────────  HELLO    "I hold a key you know"
+WELCOME ─────────────────────────────►            "So do I. Here is a new session"
+        ◄──────────────────────────────  PING     first packet under the new keys
+AUDIO, STATUS ───────────────────────►
+        ◄────────────────────  PING, RESEND
+```
+
+The laptop sends audio only after the first valid PING. A recorded and replayed
+HELLO therefore gets an attacker nothing, not even the encrypted stream.
+
+The phone sends HELLO to the addresses from the QR code and to wherever a BEACON
+came from. The second path is the one that gets through Windows Firewall.
+
+## Keys
+
+The QR code holds a random 32-byte secret, used by one phone only. Everything else
+comes from it through HKDF-SHA256 (output length 32 unless noted):
+
+| Key | Salt | Info |
+|---|---|---|
+| key id (8 bytes) | empty | `blue-speaker v1 key id` |
+| hello key | empty | `blue-speaker v1 hello` |
+| welcome key | empty | `blue-speaker v1 welcome` |
+| laptop to phone | phone nonce + laptop nonce | `blue-speaker v1 laptop to phone` |
+| phone to laptop | phone nonce + laptop nonce | `blue-speaker v1 phone to laptop` |
+
+Encryption is AES-256-GCM with a 16-byte tag at the end of the ciphertext. The bytes
+before the nonce or ciphertext are always authenticated.
+
+## Setup packets
+
+All start with `BSPK`, a version byte (1) and a type byte.
+
+| Type | Name | Rest of the packet |
+|---|---|---|
+| 1 | BEACON | laptop id (16) |
+| 2 | HELLO | key id (8), nonce (12), encrypted: phone nonce (16), phone id (16), name length (1), name |
+| 3 | WELCOME | key id (8), nonce (12), encrypted: phone nonce (16), laptop nonce (16), session id (4), name length (1), name |
+| 4 | UNKNOWN KEY | key id (8). Not authenticated, so it is only a hint |
+| 5 | WRONG VERSION | nothing. The version byte is the one the laptop speaks |
+
+## Session packets
+
+Header: type (1), session id (4), counter (8). The nonce is the type, three zero bytes
+and the counter. Each type counts separately, so a nonce is never used twice.
+
+| Type | Name | From | Encrypted contents |
+|---|---|---|---|
+| 0x10 | AUDIO | laptop | 240 frames of 48 kHz 16-bit stereo, or nothing for silence |
+| 0x11 | STATUS | laptop | next audio counter (8), idle flag (1), time from the last PING (8) |
+| 0x12 | BYE | laptop | reason (1): 1 quit, 2 another phone took over, 3 removed |
+| 0x20 | PING | phone | phone's clock (8), buffered ms (2) |
+| 0x21 | RESEND | phone | up to 32 of: first audio counter (8), count (1) |
+| 0x22 | BYE | phone | nothing |
+
+- AUDIO counters have no gaps, so a missing counter always means a lost packet.
+- A resent packet is the original bytes again, so the nonce rule still holds.
+- PING goes out every 500 ms, and each one is answered with a STATUS. After 5 s without one, the laptop ends the session.
+- STATUS also goes out at once when sound stops, so the phone knows nothing was lost.
+- The phone treats 3 s without any packet as a lost connection and starts over.

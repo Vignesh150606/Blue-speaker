@@ -1,0 +1,260 @@
+using System.Buffers.Binary;
+using System.Diagnostics;
+using System.Net;
+using System.Net.Sockets;
+using System.Security.Cryptography;
+using System.Text;
+using Xunit;
+
+namespace BlueSpeaker.Core.Tests;
+
+public sealed class ServerTests : IDisposable
+{
+    sealed class FakeSource : IAudioSource
+    {
+        public event Action<ReadOnlyMemory<byte>>? Data;
+#pragma warning disable CS0067
+        public event Action<string?>? ProblemChanged;
+#pragma warning restore CS0067
+        public void Start() { }
+        public void Dispose() { }
+        public void Play(byte fill, int packets) => Data?.Invoke(Enumerable.Repeat(fill, packets * Protocol.AudioBytes).ToArray());
+    }
+
+    /// <summary>A minimal phone that speaks the protocol by hand.</summary>
+    sealed class FakePhone : IDisposable
+    {
+        readonly Socket _socket = new(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp) { ReceiveTimeout = 1500 };
+        readonly EndPoint _laptop;
+        readonly byte[] _secret, _id;
+        ulong _pings, _resends;
+        PacketCipher? _in, _out;
+        public byte[] HelloPacket { get; }
+
+        public FakePhone(int port, byte[] secret, byte idByte = 1, string name = "Pixel")
+        {
+            _laptop = new IPEndPoint(IPAddress.Loopback, port);
+            _socket.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+            _secret = secret;
+            _id = [.. Enumerable.Repeat(idByte, 16)];
+            byte[] text = Encoding.UTF8.GetBytes(name);
+            HelloPacket = Protocol.SealSetup(Protocol.Hello, Protocol.KeyId(secret), Protocol.Derive(secret, [], "hello"),
+                RandomNumberGenerator.GetBytes(12), [.. RandomNumberGenerator.GetBytes(16), .. _id, (byte)text.Length, .. text]);
+        }
+
+        public void Send(byte[] packet) => _socket.SendTo(packet, _laptop);
+
+        public byte[]? Next(int timeoutMs = 1500)
+        {
+            _socket.ReceiveTimeout = timeoutMs;
+            byte[] buffer = new byte[2048];
+            try { return buffer[.._socket.Receive(buffer)]; }
+            catch (SocketException) { return null; }
+        }
+
+        public void Hello()
+        {
+            Send(HelloPacket);
+            byte[] welcome = Next()!;
+            Assert.Equal(Protocol.Welcome, Protocol.SetupType(welcome, out _));
+            byte[] body = Protocol.OpenSetup(welcome, Protocol.Derive(_secret, [], "welcome"))!;
+            byte[] salt = body[..32];
+            uint session = BinaryPrimitives.ReadUInt32BigEndian(body.AsSpan(32));
+            _in = new(session, Protocol.Derive(_secret, salt, "laptop to phone"));
+            _out = new(session, Protocol.Derive(_secret, salt, "phone to laptop"));
+        }
+
+        public byte[] Ping(bool send = true)
+        {
+            byte[] packet = _out!.Seal(Protocol.Ping, _pings++, new byte[10]);
+            if (send) Send(packet);
+            return packet;
+        }
+
+        public void Resend(ulong first, byte count)
+        {
+            byte[] body = new byte[9];
+            BinaryPrimitives.WriteUInt64BigEndian(body, first);
+            body[8] = count;
+            Send(_out!.Seal(Protocol.Resend, _resends++, body));
+        }
+
+        /// <summary>Waits for the next packet of one type, skipping others.</summary>
+        public (ulong Counter, byte[] Body)? Wait(byte wanted, int timeoutMs = 1500)
+        {
+            var clock = Stopwatch.StartNew();
+            while (clock.ElapsedMilliseconds < timeoutMs && Next(timeoutMs) is { } packet)
+                if (_in!.Open(packet, out byte type, out ulong counter) is { } body && type == wanted) return (counter, body);
+            return null;
+        }
+
+        public void Dispose() => _socket.Dispose();
+    }
+
+    readonly FakeSource _source = new();
+    readonly SpeakerServer _server;
+
+    public ServerTests()
+    {
+        _server = new SpeakerServer(new(new byte[16], "LAPTOP", Port: 0), _source, []);
+        _server.Start();
+    }
+
+    public void Dispose() => _server.Dispose();
+
+    FakePhone Connected(byte id = 1)
+    {
+        var phone = new FakePhone(_server.Port, _server.PairingSecret, id);
+        phone.Hello();
+        phone.Ping();
+        Assert.NotNull(phone.Wait(Protocol.Status));
+        return phone;
+    }
+
+    [Fact]
+    public void PairingSendsAudioInOrderAndSavesThePhone()
+    {
+        byte[] code = _server.PairingSecret;
+        using FakePhone phone = Connected();
+        _source.Play(7, 3);
+        for (ulong i = 0; i < 3; i++)
+        {
+            var packet = phone.Wait(Protocol.Audio)!.Value;
+            Assert.Equal(i, packet.Counter);
+            Assert.Equal(Protocol.AudioBytes, packet.Body.Length);
+            Assert.All(packet.Body, b => Assert.Equal(7, b));
+        }
+        PairedPhone saved = Assert.Single(_server.Phones());
+        Assert.Equal("Pixel", saved.Name);
+        Assert.Equal(code, saved.Secret);
+        Assert.NotEqual(code, _server.PairingSecret);
+    }
+
+    [Fact]
+    public void NoAudioBeforeThePhoneProvesItself()
+    {
+        // Someone who recorded a real HELLO and replays it gets WELCOME, but nothing more.
+        using var phone = new FakePhone(_server.Port, _server.PairingSecret);
+        phone.Hello();
+        _source.Play(7, 3);
+        Assert.Null(phone.Next(400));
+        Assert.Empty(_server.Phones());
+    }
+
+    [Fact]
+    public void ReplayedPingDoesNotKeepOrMoveTheSession()
+    {
+        using FakePhone phone = Connected();
+        byte[] old = phone.Ping();
+        phone.Ping();
+        using var attacker = new FakePhone(_server.Port, new byte[32], 9);
+        attacker.Send(old);
+        Thread.Sleep(100);
+        _source.Play(7, 1);
+        Assert.NotNull(phone.Wait(Protocol.Audio));
+        Assert.Null(attacker.Next(200));
+    }
+
+    [Fact]
+    public void UnknownKeyIsReported()
+    {
+        using var phone = new FakePhone(_server.Port, new byte[32]);
+        phone.Send(phone.HelloPacket);
+        Assert.Equal(Protocol.UnknownKey, Protocol.SetupType(phone.Next()!, out _));
+    }
+
+    [Fact]
+    public void NewerPhoneVersionIsToldTheLaptopVersion()
+    {
+        using var phone = new FakePhone(_server.Port, _server.PairingSecret);
+        byte[] packet = phone.HelloPacket;
+        packet[4] = 2;
+        phone.Send(packet);
+        Assert.Equal(Protocol.WrongVersion, Protocol.SetupType(phone.Next()!, out byte version));
+        Assert.Equal(Protocol.Version, version);
+    }
+
+    [Fact]
+    public void LostAudioCanBeResent()
+    {
+        using FakePhone phone = Connected();
+        _source.Play(9, 6);
+        for (int i = 0; i < 6; i++) phone.Wait(Protocol.Audio);
+        phone.Resend(2, 2);
+        Assert.Equal(2ul, phone.Wait(Protocol.Audio)!.Value.Counter);
+        var again = phone.Wait(Protocol.Audio)!.Value;
+        Assert.Equal(3ul, again.Counter);
+        Assert.All(again.Body, b => Assert.Equal(9, b));
+        phone.Resend(100, 5); // never sent: ignored
+        Assert.Null(phone.Wait(Protocol.Audio, 300));
+    }
+
+    [Fact]
+    public void StoppingSoundIsAnnouncedQuickly()
+    {
+        using FakePhone phone = Connected();
+        _source.Play(9, 2);
+        phone.Wait(Protocol.Audio);
+        phone.Wait(Protocol.Audio);
+        var clock = Stopwatch.StartNew();
+        byte[] status;
+        do status = phone.Wait(Protocol.Status)!.Value.Body; while (status[8] == 0);
+        Assert.InRange(clock.ElapsedMilliseconds, 0, 200);
+        Assert.Equal(2ul, BinaryPrimitives.ReadUInt64BigEndian(status));
+    }
+
+    [Fact]
+    public void LongSilenceStopsBeingSent()
+    {
+        using FakePhone phone = Connected();
+        _source.Play(0, 500);
+        int received = 0;
+        while (phone.Wait(Protocol.Audio, 300) is { } packet)
+        {
+            Assert.Empty(packet.Body);
+            received++;
+        }
+        Assert.Equal(400, received);
+    }
+
+    [Fact]
+    public void SecondPhoneTakesOver()
+    {
+        using FakePhone first = Connected(1);
+        using FakePhone second = Connected(2);
+        Assert.Equal((byte)ByeReason.AnotherPhone, first.Wait(Protocol.Bye)!.Value.Body[0]);
+        _source.Play(5, 1);
+        Assert.NotNull(second.Wait(Protocol.Audio));
+        Assert.Equal(2, _server.Phones().Count);
+    }
+
+    [Fact]
+    public void ForgottenPhoneIsCutOffAndCannotReturn()
+    {
+        using FakePhone phone = Connected();
+        _server.Forget(_server.Phones()[0]);
+        Assert.Equal((byte)ByeReason.Removed, phone.Wait(Protocol.Bye)!.Value.Body[0]);
+        phone.Send(phone.HelloPacket);
+        byte[]? answer;
+        do answer = phone.Next(); while (answer is not null && Protocol.SetupType(answer, out _) == 0);
+        Assert.Equal(Protocol.UnknownKey, Protocol.SetupType(answer, out _));
+    }
+
+    [Fact]
+    public void SilentPhoneTimesOut()
+    {
+        using FakePhone phone = Connected();
+        using var gone = new ManualResetEventSlim();
+        _server.PhoneChanged += p => { if (p is null) gone.Set(); };
+        Assert.True(gone.Wait(7000));
+    }
+
+    [Fact]
+    public void PairingCodeHoldsWhatThePhoneNeeds()
+    {
+        string uri = _server.PairingUri();
+        Assert.StartsWith("bluespeaker://pair?v=1&id=AAAA", uri);
+        Assert.Contains($"&p={_server.Port}&a=", uri);
+        Assert.InRange(uri.Length, 100, 300);
+    }
+}

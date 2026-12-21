@@ -1,0 +1,140 @@
+using System.Buffers.Binary;
+using System.Net;
+using System.Net.Sockets;
+using System.Security.Cryptography;
+
+namespace BlueSpeaker.Core;
+
+public sealed record PairedPhone(byte[] PhoneId, string Name, byte[] Secret);
+
+/// <summary>One connection to one phone: its keys, counters and recently sent audio.</summary>
+sealed class PhoneSession : IDisposable
+{
+    /// <summary>About 2.5 s of audio kept for resending. Older than that is useless to the phone.</summary>
+    const int KeptPackets = 512;
+
+    readonly Socket _socket;
+    readonly PacketCipher _toPhone, _fromPhone;
+    readonly byte[]?[] _sentAudio = new byte[KeptPackets][];
+    ulong _nextAudio, _nextStatus, _nextBye;
+    ulong? _lastPing, _lastResend;
+    long _lastPhoneClock;
+
+    public PairedPhone Phone { get; }
+    public uint Id { get; }
+    public byte[] PhoneNonce { get; }
+    public byte[] WelcomePacket { get; }
+    public EndPoint Address { get; private set; }
+    public bool Active { get; private set; }
+    public long LastHeard { get; private set; } = Environment.TickCount64;
+    public long Resent { get; private set; }
+
+    public PhoneSession(Socket socket, PairedPhone phone, byte[] phoneNonce, EndPoint address, string laptopName)
+    {
+        _socket = socket;
+        Phone = phone;
+        PhoneNonce = phoneNonce;
+        Address = address;
+        Id = BinaryPrimitives.ReadUInt32BigEndian(RandomNumberGenerator.GetBytes(4));
+
+        byte[] laptopNonce = RandomNumberGenerator.GetBytes(16);
+        byte[] salt = [.. phoneNonce, .. laptopNonce];
+        _toPhone = new PacketCipher(Id, Protocol.Derive(phone.Secret, salt, "laptop to phone"));
+        _fromPhone = new PacketCipher(Id, Protocol.Derive(phone.Secret, salt, "phone to laptop"));
+        WelcomePacket = Protocol.SealSetup(Protocol.Welcome, Protocol.KeyId(phone.Secret),
+            Protocol.Derive(phone.Secret, [], "welcome"), RandomNumberGenerator.GetBytes(Protocol.NonceSize),
+            Protocol.WelcomeBody(phoneNonce, laptopNonce, Id, laptopName));
+    }
+
+    /// <summary>Handles a packet that carries this session's id. Returns its type, or 0 if it was rejected.</summary>
+    public byte Receive(ReadOnlySpan<byte> packet, EndPoint from)
+    {
+        byte[]? body = _fromPhone.Open(packet, out byte type, out ulong counter);
+        if (body is null) return 0;
+
+        switch (type)
+        {
+            case Protocol.Ping when body.Length >= 8 && IsNew(ref _lastPing, counter):
+                _lastPhoneClock = BinaryPrimitives.ReadInt64BigEndian(body);
+                Active = true;
+                break;
+            case Protocol.Resend when Active && IsNew(ref _lastResend, counter):
+                ResendAudio(body);
+                break;
+            case Protocol.PhoneBye:
+                return type;
+            default:
+                return 0;
+        }
+
+        // The phone may have moved to another address, for example from Wi-Fi to USB.
+        Address = from;
+        LastHeard = Environment.TickCount64;
+        return type;
+    }
+
+    static bool IsNew(ref ulong? last, ulong counter)
+    {
+        if (counter <= last) return false;
+        last = counter;
+        return true;
+    }
+
+    void ResendAudio(ReadOnlySpan<byte> body)
+    {
+        for (int entry = 0; entry < 32 && body.Length >= 9; entry++, body = body[9..])
+        {
+            ulong first = BinaryPrimitives.ReadUInt64BigEndian(body);
+            for (ulong i = first; i < first + body[8]; i++)
+            {
+                if (i >= _nextAudio || _nextAudio - i > KeptPackets) continue;
+                Send(_sentAudio[i % KeptPackets]!);
+                Resent++;
+            }
+        }
+    }
+
+    /// <param name="block">240 frames of audio, or empty for silence.</param>
+    public void SendAudio(ReadOnlySpan<byte> block)
+    {
+        byte[] packet = _toPhone.Seal(Protocol.Audio, _nextAudio, block);
+        _sentAudio[_nextAudio % KeptPackets] = packet;
+        _nextAudio++;
+        Send(packet);
+    }
+
+    public void SendStatus(bool idle)
+    {
+        Span<byte> body = stackalloc byte[17];
+        BinaryPrimitives.WriteUInt64BigEndian(body, _nextAudio);
+        body[8] = idle ? (byte)1 : (byte)0;
+        BinaryPrimitives.WriteInt64BigEndian(body[9..], _lastPhoneClock);
+        Send(_toPhone.Seal(Protocol.Status, _nextStatus++, body));
+    }
+
+    public void SendBye(ByeReason reason)
+    {
+        // Nothing confirms a goodbye, so send a few in case one is lost.
+        for (int i = 0; i < 3; i++) Send(_toPhone.Seal(Protocol.Bye, _nextBye++, [(byte)reason]));
+    }
+
+    void Send(byte[] packet)
+    {
+        try
+        {
+            _socket.SendTo(packet, Address);
+        }
+        catch (SocketException)
+        {
+            // The network dropped for a moment. The phone will ask again, or time out.
+        }
+    }
+
+    public void Dispose()
+    {
+        _toPhone.Dispose();
+        _fromPhone.Dispose();
+    }
+}
+
+public enum ByeReason : byte { Quit = 1, AnotherPhone = 2, Removed = 3 }

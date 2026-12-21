@@ -1,0 +1,60 @@
+package io.github.vignesh150606.bluespeaker.engine
+
+import java.io.File
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.InetSocketAddress
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import kotlin.concurrent.thread
+import kotlin.random.Random
+
+/** Loses a share of incoming packets, to imitate bad Wi-Fi. */
+private class LossySocket(private val loss: Double) : DatagramSocket(null as java.net.SocketAddress?) {
+    private val random = Random(7)
+    override fun receive(p: DatagramPacket) {
+        do super.receive(p) while (random.nextDouble() < loss)
+    }
+}
+
+/** Plays from a real laptop program into a WAV file. Arguments: file holding the pairing link, wav, seconds, loss, clock ppm. */
+fun main(args: Array<String>) {
+    val code = (PairingCode.parse(File(args[0]).readText().trim()) as PairingCode.Valid).code
+    val seconds = args[2].toInt()
+    val loss = args[3].toDouble()
+    val ppm = args[4].toDouble()
+    val playout = Playout(Mode.VIDEO)
+    val listener = object : SpeakerListener {
+        val begin = System.nanoTime()
+        fun say(text: String) = println("[%.2f s] %s".format((System.nanoTime() - begin) / 1e9, text))
+        override fun onSearching(again: Boolean) = say("searching again=$again")
+        override fun onConnected(laptopName: String, address: InetSocketAddress) = say("connected to $laptopName at $address")
+        override fun onStopped(reason: StopReason) = say("stopped: $reason")
+    }
+    val laptop = Laptop(code.laptopId, code.secret, code.name, code.addresses, code.port)
+    val client = SpeakerClient(laptop, ByteArray(16) { 5 }, "Test harness", playout, listener, openSocket = {
+        LossySocket(loss).apply { reuseAddress = true; receiveBufferSize = 512 * 1024; bind(InetSocketAddress(0)) }
+    })
+    val network = thread { client.run() }
+
+    val out = ByteBuffer.allocate(44 + seconds * 192000).order(ByteOrder.LITTLE_ENDIAN)
+    out.put("RIFF".toByteArray()).putInt(36 + seconds * 192000).put("WAVEfmt ".toByteArray()).putInt(16).putShort(1).putShort(2)
+        .putInt(48000).putInt(192000).putShort(4).putShort(16).put("data".toByteArray()).putInt(seconds * 192000)
+    val chunk = ShortArray(Protocol.SAMPLES_PER_PACKET)
+    val begin = System.nanoTime()
+    println("start " + System.currentTimeMillis())
+    for (step in 0 until seconds * 200) {
+        val due = begin + (step * 5_000_000L / (1 + ppm / 1e6)).toLong()
+        while (true) {
+            val wait = due - System.nanoTime()
+            if (wait <= 0) break
+            Thread.sleep(wait / 1_000_000, (wait % 1_000_000).toInt())
+        }
+        playout.read(chunk)
+        for (s in chunk) out.putShort(s)
+        if (step % 1000 == 999) listener.say("buffered ${playout.bufferedMs} ms, target ${playout.targetMs}, lost ${playout.lost}, interruptions ${playout.interruptions}, round trip ${client.roundTripMs} ms")
+    }
+    client.stop()
+    network.join(2000)
+    File(args[1]).writeBytes(out.array())
+}
