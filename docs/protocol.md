@@ -19,7 +19,8 @@ The laptop sends audio only after the first valid PING. A recorded and replayed
 HELLO therefore gets an attacker nothing, not even the encrypted stream.
 
 The phone sends HELLO to the addresses from the QR code and to wherever a BEACON
-came from. The second path is the one that gets through Windows Firewall.
+came from. The laptop has to broadcast in any case: that is what makes Windows Firewall let
+the phone's packets in. See [decision 3](decisions/0003-finding-and-sending.md).
 
 ## The QR code
 

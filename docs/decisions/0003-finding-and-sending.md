@@ -13,16 +13,21 @@ Sound travels in **UDP** packets. The laptop **broadcasts** a short "I am here" 
 every second, and the phone answers it.
 
 The direction matters. Windows Firewall drops packets that arrive uninvited on networks
-marked Public, which is the default for new Wi-Fi networks. It does let in answers to
-something the laptop sent, and that includes answers to a broadcast.
+marked Public, which is the default for new Wi-Fi networks. But once a program has sent
+a broadcast, Windows expects answers and lets packets in to it.
 
 ## What we measured
 
-A program that Windows had never seen, on a network marked Public, with the firewall on:
+Firewall on, network marked Public, and a rule that **blocks** the program, which is what
+Windows adds when someone cancels its question. A second system (Linux, in a virtual
+machine on the same laptop) sent 20 packets a second:
 
-- packets sent straight to it: **0** arrived
-- answers to its broadcast: **all 37** arrived, even though Windows had added rules that
-  block that program
+- the program stays silent: **nothing** arrives
+- it broadcasts for the first 4 seconds: **everything** arrives, for all 14 seconds of the
+  test and from any port
+
+The finished `.exe`, blocked by the same rule, connected and delivered 1,355 packets of
+sound without losing one. This still has to be repeated with a real phone on Wi-Fi.
 
 ## Rejected
 

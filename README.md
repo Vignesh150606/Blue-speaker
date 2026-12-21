@@ -65,6 +65,8 @@ cd phone; flutter test
 cd phone/android; ./gradlew :engine:test
 ```
 
+The last one needs `gradlew`, which Flutter creates the first time you build the APK.
+
 ## Decisions
 
 Why it is built this way, and what was rejected:
