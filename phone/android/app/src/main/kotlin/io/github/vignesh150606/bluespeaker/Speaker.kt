@@ -10,7 +10,7 @@ import io.github.vignesh150606.bluespeaker.engine.Playout
 
 /** What the speaker is doing. Shared by the service, which changes it, and the screen, which shows it. */
 object Speaker {
-    enum class Phase { OFF, SEARCHING, RECONNECTING, CONNECTED }
+    enum class Phase { OFF, SEARCHING, RECONNECTING, CONNECTED, WAITING }
 
     data class State(
         val phase: Phase = Phase.OFF,
@@ -25,6 +25,10 @@ object Speaker {
 
     private val main = Handler(Looper.getMainLooper())
     val playout = Playout(Mode.VIDEO)
+    /** Connect to the last laptop without being asked, and wait for it when it is gone. */
+    @Volatile var connectsItself = false
+    /** When the service last ended, by the clock that counts from the phone's start. */
+    var endedAt: Long? = null
     var output: AudioOutput? = null
     lateinit var volume: MediaVolume
         private set
@@ -35,6 +39,7 @@ object Speaker {
         volume = MediaVolume(context.applicationContext.getSystemService(AudioManager::class.java))
         val saved = settings(context)
         playout.mode = Mode.valueOf(saved.getString("mode", null) ?: Mode.VIDEO.name)
+        connectsItself = saved.getBoolean("connectsItself", false)
         playout.tone.bass = saved.getFloat("bass", 0f)
         playout.tone.treble = saved.getFloat("treble", 0f)
     }

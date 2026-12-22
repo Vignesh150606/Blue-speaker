@@ -30,6 +30,7 @@ fun main(args: Array<String>) {
         override fun onSearching(again: Boolean) = say("searching again=$again")
         override fun onConnected(laptopName: String, address: InetSocketAddress) = say("connected to $laptopName at $address")
         override fun onButtonsWork(work: Boolean) = say("buttons work: $work")
+        override fun onWaiting() = say("waiting")
         override fun onStopped(reason: StopReason) = say("stopped: $reason")
     }
     val volume = object : PhoneVolume {
@@ -40,7 +41,7 @@ fun main(args: Array<String>) {
     val laptop = Laptop(code.laptopId, code.secret, "laptop", code.addresses, code.port)
     val client = SpeakerClient(laptop, ByteArray(16) { 5 }, "Test harness", playout, listener, volume, openSocket = {
         LossySocket(loss).apply { reuseAddress = true; receiveBufferSize = 512 * 1024; bind(InetSocketAddress(0)) }
-    })
+    }, waits = { args.getOrNull(5) == "wait" })
     val network = thread { client.run() }
 
     val out = ByteBuffer.allocate(44 + seconds * 192000).order(ByteOrder.LITTLE_ENDIAN)

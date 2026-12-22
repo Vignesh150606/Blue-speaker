@@ -60,8 +60,10 @@
           <Button Style="{StaticResource MainButton}" Content="Disconnect" HorizontalAlignment="Left" Margin="0,22,0,0" Click="OnDisconnect"/>
         </StackPanel>
 
-        <CheckBox x:Name="MuteSwitch" Style="{StaticResource Switch}" Margin="0,26,0,0" Click="OnMuteSwitch"
+        <CheckBox x:Name="MuteSwitch" Style="{StaticResource Switch}" Margin="0,26,0,0"
                   Content="Mute this laptop while the phone plays"/>
+        <CheckBox x:Name="AutostartSwitch" Style="{StaticResource Switch}" Margin="0,14,0,0"
+                  Content="Start with Windows"/>
         <TextBlock x:Name="Problem" Style="{StaticResource Body}" Margin="0,18,0,0" Visibility="Collapsed"
                    Foreground="{StaticResource PaperBrush}" FontWeight="SemiBold" AutomationProperties.LiveSetting="Assertive"/>
       </StackPanel>

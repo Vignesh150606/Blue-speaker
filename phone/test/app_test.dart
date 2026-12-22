@@ -41,6 +41,10 @@ class FakeSpeaker implements Speaker {
   Future<void> press(MediaButton button) async => calls.add('press ${button.name}');
   @override
   Future<void> resume() async => calls.add('resume');
+  @override
+  Future<bool> connectsItself() async => false;
+  @override
+  Future<void> setConnectsItself(bool on) async => calls.add('by itself $on');
   Sound current = (volume: 60, bass: 0, treble: 0, canGoLouder: true);
   @override
   Future<Sound> sound() async => current;
@@ -186,6 +190,21 @@ void main() {
     expect(speaker.calls, ['press previous', 'press playPause', 'press next']);
   });
 
+  testWidgets('connecting by itself', (tester) async {
+    final speaker = FakeSpeaker(saved: [asus]);
+    await show(tester, speaker);
+    await shoot(tester, 'phone-off');
+    await tester.tap(find.byType(Switch));
+    expect(speaker.calls, ['by itself true']);
+
+    speaker.stateEvents.add(const SpeakerState(phase: Phase.waiting, laptop: 'VIGNESH'));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    await shoot(tester, 'phone-waiting');
+    await tester.tap(find.text('Stop waiting'));
+    expect(speaker.calls.last, 'disconnect');
+  });
+
   testWidgets('sound settings', (tester) async {
     final speaker = FakeSpeaker(first: connected);
     await show(tester, speaker);
@@ -240,7 +259,7 @@ void main() {
       const EventChannel('bluespeaker/state'),
       MockStreamHandler.inline(
         onListen: (_, events) {
-          for (final name in ['LAPTOP_QUIT', 'ANOTHER_PHONE', 'REMOVED', 'UNKNOWN_KEY', 'LAPTOP_IS_NEWER', 'LAPTOP_IS_OLDER', 'NOT_FOUND']) {
+          for (final name in ['LAPTOP_QUIT', 'LAPTOP_DISCONNECTED', 'ANOTHER_PHONE', 'REMOVED', 'UNKNOWN_KEY', 'LAPTOP_IS_NEWER', 'LAPTOP_IS_OLDER', 'NOT_FOUND']) {
             events.success({'phase': 'OFF', 'laptop': 'X', 'held': false, 'problem': name, 'buttonsWork': false});
           }
           events.endOfStream();

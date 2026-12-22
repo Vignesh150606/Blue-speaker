@@ -1,10 +1,10 @@
 import 'package:flutter/services.dart';
 
-enum Phase { off, searching, reconnecting, connected }
+enum Phase { off, searching, reconnecting, connected, waiting }
 
 enum Mode { video, music }
 
-enum Problem { laptopQuit, anotherPhone, removed, unknownKey, laptopIsNewer, laptopIsOlder, notFound }
+enum Problem { laptopQuit, laptopDisconnected, anotherPhone, removed, unknownKey, laptopIsNewer, laptopIsOlder, notFound }
 
 enum PairResult { ok, notOurs, newerVersion }
 
@@ -80,6 +80,9 @@ class Speaker {
 
   Future<void> setVolume(int percent) => _calls.invokeMethod('setVolume', percent);
   Future<void> setTone({required int bass, required int treble}) => _calls.invokeMethod('setTone', [bass, treble]);
+
+  Future<bool> connectsItself() async => (await _calls.invokeMethod<bool>('connectsItself'))!;
+  Future<void> setConnectsItself(bool on) => _calls.invokeMethod('setConnectsItself', on);
 
   static String _kotlinName(Enum value) =>
       value.name.replaceAllMapped(RegExp('[A-Z]'), (match) => '_${match[0]}').toUpperCase();

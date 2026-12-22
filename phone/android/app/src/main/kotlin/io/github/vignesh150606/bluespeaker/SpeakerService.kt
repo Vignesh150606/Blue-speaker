@@ -23,6 +23,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import android.provider.Settings
 import io.github.vignesh150606.bluespeaker.Speaker.Phase
 import io.github.vignesh150606.bluespeaker.engine.Laptop
@@ -105,13 +106,7 @@ class SpeakerService : Service() {
         val laptop = next ?: return stopSelf()
         client?.stop()
         show("Looking for ${laptop.name}")
-        if (!wakeLock.isHeld) {
-            wakeLock.acquire()
-            wifiLocks.forEach { it.acquire() }
-            multicastLock.acquire()
-        }
-        if (Speaker.output == null) Speaker.output = AudioOutput(this, Speaker.playout)
-        resume()
+        wakeUp()
 
         val store = LaptopStore.get(this)
         val name = Settings.Global.getString(contentResolver, Settings.Global.DEVICE_NAME) ?: Build.MODEL
@@ -129,11 +124,18 @@ class SpeakerService : Service() {
                 // Save only now, so a code that never worked leaves nothing behind.
                 val found = listOf(address.address.hostAddress!!)
                 store.save(Laptop(laptop.id, laptop.secret, laptopName, (found + laptop.addresses).distinct().take(5), address.port))
+                if (Speaker.state.phase == Phase.WAITING) wakeUp()
                 show("Playing sound from $laptopName")
                 Speaker.update { it.copy(phase = Phase.CONNECTED, laptop = laptopName, problem = null) }
             }
 
             override fun onButtonsWork(work: Boolean) = ifCurrent { Speaker.update { it.copy(buttonsWork = work) } }
+
+            override fun onWaiting() = ifCurrent {
+                rest()
+                Speaker.update { it.copy(phase = Phase.WAITING, held = false, problem = null, buttonsWork = false) }
+                show("Waiting for ${Speaker.state.laptop}")
+            }
 
             override fun onStopped(reason: StopReason) = ifCurrent {
                 if (reason == StopReason.REMOVED || reason == StopReason.UNKNOWN_KEY) store.remove(LaptopStore.encode(laptop.id))
@@ -141,12 +143,38 @@ class SpeakerService : Service() {
                 stopSelf()
             }
         }
-        mine = SpeakerClient(laptop, store.phoneId, name, Speaker.playout, listener, Speaker.volume, LocalNetwork(this)::openSocket)
+        mine = SpeakerClient(laptop, store.phoneId, name, Speaker.playout, listener, Speaker.volume, LocalNetwork(this)::openSocket, waits = { Speaker.connectsItself })
         val previous = client
         client = mine
         thread(name = "Network") {
             previous?.join()
             mine.run()
+        }
+    }
+
+    /** Gets ready to play, whatever the screen does. */
+    private fun wakeUp() {
+        if (!wakeLock.isHeld) {
+            wakeLock.acquire()
+            wifiLocks.forEach { it.acquire() }
+            multicastLock.acquire()
+        }
+        if (Speaker.output == null) Speaker.output = AudioOutput(this, Speaker.playout)
+        session.isActive = true
+        resume()
+    }
+
+    /** Lets go of everything that uses battery or keeps other apps from playing. */
+    private fun rest() {
+        Speaker.output?.stop()
+        Speaker.output = null
+        Speaker.playout.tone.boost = 0f // never start loud next time
+        audio.abandonAudioFocusRequest(focus)
+        session.isActive = false
+        if (wakeLock.isHeld) {
+            wakeLock.release()
+            wifiLocks.forEach { it.release() }
+            multicastLock.release()
         }
     }
 
@@ -226,16 +254,9 @@ class SpeakerService : Service() {
         client?.stop()
         client = null
         main.removeCallbacks(watchSound)
+        rest()
         session.release()
-        Speaker.output?.stop()
-        Speaker.output = null
-        Speaker.playout.tone.boost = 0f // never start loud next time
-        audio.abandonAudioFocusRequest(focus)
-        if (wakeLock.isHeld) {
-            wakeLock.release()
-            wifiLocks.forEach { it.release() }
-            multicastLock.release()
-        }
+        Speaker.endedAt = SystemClock.elapsedRealtime()
         unregisterReceiver(headphonesUnplugged)
         Speaker.update { it.copy(phase = Phase.OFF, held = false) }
         super.onDestroy()

@@ -29,6 +29,7 @@ public partial class MainWindow : Window
         _settings = settings;
         _mute = new LaptopMute(settings);
         MuteSwitch.IsChecked = settings.MuteLaptop;
+        AutostartSwitch.IsChecked = Autostart.IsOn;
         _keys = new VolumeKeys(this);
         _keys.StepPressed += direction => ChangeVolume(volume => StepVolume(volume, direction));
         _keys.MutePressed += () => ChangeVolume(ToggleMute);
@@ -49,6 +50,9 @@ public partial class MainWindow : Window
         settings.Save(); // keeps the laptop's id from the very first start
         _server.Start();
         Refresh();
+
+        OnSwitch(MuteSwitch, on => { settings.MuteLaptop = on; settings.Save(); Refresh(); });
+        OnSwitch(AutostartSwitch, Autostart.Set);
     }
 
     void OnUi(Action action) => Dispatcher.BeginInvoke(action);
@@ -59,6 +63,7 @@ public partial class MainWindow : Window
         bool playing = _phone is not null;
         CodePlate.Visibility = WaitingPanel.Visibility = playing ? Visibility.Collapsed : Visibility.Visible;
         Grille.Visibility = PlayingPanel.Visibility = playing ? Visibility.Visible : Visibility.Collapsed;
+        AutostartSwitch.Visibility = playing ? Visibility.Collapsed : Visibility.Visible;
         PhoneName.Text = _phone?.Name ?? "";
         _mute.Set(playing && _settings.MuteLaptop);
         ShowVolume();
@@ -125,11 +130,11 @@ public partial class MainWindow : Window
 
     void OnForget(object sender, RoutedEventArgs e) => _server.Forget((PairedPhone)((Button)sender).DataContext);
 
-    void OnMuteSwitch(object sender, RoutedEventArgs e)
+    /// <summary>Unlike Click, this also hears screen readers and other tools that flip a switch.</summary>
+    static void OnSwitch(CheckBox box, Action<bool> changed)
     {
-        _settings.MuteLaptop = MuteSwitch.IsChecked == true;
-        _settings.Save();
-        Refresh();
+        box.Checked += (_, _) => changed(true);
+        box.Unchecked += (_, _) => changed(false);
     }
 
     protected override void OnClosing(CancelEventArgs e)

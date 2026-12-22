@@ -26,6 +26,7 @@ class _HomeScreenState extends State<HomeScreen> {
   StreamSubscription<Meter>? _meterReadings;
   SpeakerState _state = const SpeakerState();
   Mode _mode = Mode.video;
+  bool _connectsItself = false;
   List<Laptop>? _laptops;
   double _level = 0;
   final _delayMs = ValueNotifier<int?>(null);
@@ -49,6 +50,7 @@ class _HomeScreenState extends State<HomeScreen> {
       _loadLaptops();
     });
     _loadLaptops();
+    widget.speaker.connectsItself().then((on) => mounted ? setState(() => _connectsItself = on) : null);
     widget.speaker.mode().then((mode) => mounted ? setState(() => _mode = mode) : null);
   }
 
@@ -141,6 +143,7 @@ class _HomeScreenState extends State<HomeScreen> {
         onSound: () => showSoundSettings(context, widget.speaker),
         onDisconnect: widget.speaker.disconnect,
       ),
+      Phase.waiting => _Waiting(laptop: _state.laptop, onStop: widget.speaker.disconnect),
       Phase.searching || Phase.reconnecting => _Searching(
         key: ValueKey(phase),
         state: _state,
@@ -148,6 +151,11 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
       Phase.off => _Off(
         problem: _state.problem,
+        connectsItself: _connectsItself,
+        onConnectsItself: (on) {
+          setState(() => _connectsItself = on);
+          widget.speaker.setConnectsItself(on);
+        },
         laptop: _state.laptop,
         laptops: _laptops,
         onScan: _scan,
@@ -208,6 +216,8 @@ class _HomeScreenState extends State<HomeScreen> {
 class _Off extends StatelessWidget {
   const _Off({
     required this.problem,
+    required this.connectsItself,
+    required this.onConnectsItself,
     required this.laptop,
     required this.laptops,
     required this.onScan,
@@ -216,6 +226,8 @@ class _Off extends StatelessWidget {
   });
 
   final Problem? problem;
+  final bool connectsItself;
+  final ValueChanged<bool> onConnectsItself;
   final String laptop;
   final List<Laptop>? laptops;
   final VoidCallback onScan;
@@ -233,7 +245,8 @@ class _Off extends StatelessWidget {
       'Check that Blue Speaker is open on the laptop and that both are on the same Wi-Fi. '
           'College and caf\u00e9 Wi-Fi often keeps devices apart. If so, connect the laptop to this phone\u2019s hotspot.',
     ),
-    Problem.laptopQuit => ('$laptop disconnected', 'Open Blue Speaker on the laptop to play again.'),
+    Problem.laptopQuit => ('Blue Speaker closed on $laptop', 'Open it there to play again.'),
+    Problem.laptopDisconnected => ('$laptop disconnected', 'Choose it below to play again.'),
     Problem.anotherPhone => ('Another phone took over', '$laptop plays through one phone at a time.'),
     Problem.removed || Problem.unknownKey => ('$laptop forgot this phone', 'Scan its code to connect again.'),
     Problem.laptopIsNewer => ('Update this app', '$laptop has a newer Blue Speaker. Get the update from $websiteAddress.'),
@@ -252,7 +265,27 @@ class _Off extends StatelessWidget {
         Text(body, style: Lettering.body),
         const SizedBox(height: 20),
         for (final item in known) _LaptopRow(laptop: item, onConnect: () => onConnect(item), onForget: () => onForget(item)),
-        if (known.isNotEmpty) const SizedBox(height: 12),
+        if (known.isNotEmpty) ...[
+          DecoratedBox(
+            decoration: const BoxDecoration(border: Border(top: BorderSide(color: Shade.hole))),
+            child: SwitchListTile(
+              value: connectsItself,
+              onChanged: onConnectsItself,
+              contentPadding: const EdgeInsets.symmetric(vertical: 6),
+              activeTrackColor: Shade.paper,
+              activeThumbColor: Shade.grille,
+              inactiveTrackColor: Shade.hole,
+              inactiveThumbColor: Shade.felt,
+              trackOutlineColor: const WidgetStatePropertyAll(Colors.transparent),
+              title: const Text('Connect by itself', style: Lettering.strong),
+              subtitle: Text(
+                'When you open this app, and when ${known.first.name} comes back.',
+                style: Lettering.body.copyWith(fontSize: 15),
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+        ],
         FilledButton(onPressed: onScan, child: Text(known.isEmpty ? 'Scan code' : 'Scan another laptop')),
         if (known.isEmpty) ...[
           const SizedBox(height: 14),
@@ -309,6 +342,29 @@ class _LaptopRow extends StatelessWidget {
         ),
       ],
     ),
+  );
+}
+
+class _Waiting extends StatelessWidget {
+  const _Waiting({required this.laptop, required this.onStop});
+
+  final String laptop;
+  final VoidCallback onStop;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      _Title('Waiting for $laptop'),
+      const SizedBox(height: 10),
+      const Text(
+        'Open Blue Speaker on the laptop and it plays here again. '
+        'You can leave this app. If your phone is asleep, wake it to connect.',
+        style: Lettering.body,
+      ),
+      const SizedBox(height: 24),
+      FilledButton(onPressed: onStop, child: const Text('Stop waiting')),
+    ],
   );
 }
 

@@ -19,7 +19,10 @@ public partial class App : Application
             Shutdown();
             return;
         }
-        new MainWindow(new Settings()).Show();
+        Autostart.FollowMove();
+        var window = new MainWindow(new Settings());
+        if (e.Args.Contains(Autostart.Argument)) window.WindowState = WindowState.Minimized;
+        window.Show();
     }
 
     static void ShowOther()

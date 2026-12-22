@@ -173,4 +173,4 @@ sealed class PhoneSession : IDisposable
 /// <summary>Buttons on the phone that control what the laptop plays.</summary>
 public enum MediaButton : byte { PlayPause = 1, Next = 2, Previous = 3 }
 
-public enum ByeReason : byte { Quit = 1, AnotherPhone = 2, Removed = 3 }
+public enum ByeReason : byte { Quit = 1, AnotherPhone = 2, Removed = 3, Disconnected = 4 }

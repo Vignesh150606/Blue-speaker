@@ -4,6 +4,7 @@ import android.Manifest
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
@@ -37,6 +38,12 @@ class MainActivity : FlutterActivity() {
                 "resume" -> { SpeakerService.resume(this); result.success(null) }
                 "forget" -> { LaptopStore.get(this).remove(call.arguments as String); result.success(null) }
                 "mode" -> result.success(Speaker.playout.mode.name)
+                "connectsItself" -> result.success(Speaker.connectsItself)
+                "setConnectsItself" -> {
+                    Speaker.connectsItself = call.arguments as Boolean
+                    settings.edit().putBoolean("connectsItself", Speaker.connectsItself).apply()
+                    result.success(null)
+                }
                 "setMode" -> {
                     val mode = Mode.valueOf(call.arguments as String)
                     Speaker.playout.mode = mode
@@ -93,6 +100,14 @@ class MainActivity : FlutterActivity() {
         })
     }
 
+    /** Opening the app connects to the last laptop, unless the person has only just stopped it. */
+    override fun onStart() {
+        super.onStart()
+        val justStopped = Speaker.endedAt?.let { SystemClock.elapsedRealtime() - it < JUST_NOW_MS } == true
+        if (!Speaker.connectsItself || justStopped || Speaker.state.phase != Speaker.Phase.OFF) return
+        LaptopStore.get(this).all().firstOrNull()?.let(::start)
+    }
+
     private fun describe(state: Speaker.State) = mapOf(
         "phase" to state.phase.name, "laptop" to state.laptop, "held" to state.held, "problem" to state.problem,
         "buttonsWork" to state.buttonsWork,
@@ -117,5 +132,6 @@ class MainActivity : FlutterActivity() {
     private companion object {
         /** Measured: Windows hands over sound about 27 ms after playing it. */
         const val LAPTOP_DELAY_MS = 27
+        const val JUST_NOW_MS = 5 * 60_000L
     }
 }

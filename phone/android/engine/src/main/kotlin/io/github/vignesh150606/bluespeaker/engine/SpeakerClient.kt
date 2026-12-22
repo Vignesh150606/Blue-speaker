@@ -15,7 +15,7 @@ import java.util.concurrent.CountDownLatch
 /** A laptop this phone has paired with. */
 class Laptop(val id: ByteArray, val secret: ByteArray, val name: String, val addresses: List<String>, val port: Int)
 
-enum class StopReason { LAPTOP_QUIT, ANOTHER_PHONE, REMOVED, UNKNOWN_KEY, LAPTOP_IS_NEWER, LAPTOP_IS_OLDER, NOT_FOUND }
+enum class StopReason { LAPTOP_QUIT, LAPTOP_DISCONNECTED, ANOTHER_PHONE, REMOVED, UNKNOWN_KEY, LAPTOP_IS_NEWER, LAPTOP_IS_OLDER, NOT_FOUND }
 
 /** Buttons that control what the laptop plays. */
 enum class MediaButton(val code: Int) { PLAY_PAUSE(1), NEXT(2), PREVIOUS(3) }
@@ -24,6 +24,8 @@ interface SpeakerListener {
     /** Looking for the laptop. [again] is true if it was connected a moment ago. */
     fun onSearching(again: Boolean)
     fun onConnected(laptopName: String, address: InetSocketAddress)
+    /** The laptop is gone. Watching for it, using little battery, until it is back. */
+    fun onWaiting()
     fun onStopped(reason: StopReason)
     /** Whether the laptop app is new enough to follow [SpeakerClient.press]. */
     fun onButtonsWork(work: Boolean)
@@ -46,6 +48,8 @@ class SpeakerClient(
     /** Opens a socket that can reach the given addresses. Android may need to pick the right network. */
     private val openSocket: (List<InetAddress>) -> DatagramSocket = Companion::openLocalSocket,
     private val giveUpAfterMs: Long = 60_000,
+    /** Whether to wait for a laptop that quit or cannot be found, instead of stopping. */
+    private val waits: () -> Boolean = { false },
 ) {
     private val random = SecureRandom()
     private val keyId = Protocol.keyId(laptop.secret)
@@ -84,29 +88,45 @@ class SpeakerClient(
 
     private fun keepConnected() {
         var again = false
+        var waiting = false
         while (!stopped) {
-            listener.onSearching(again)
-            val session = connect() ?: return
-            again = true
-            listener.onConnected(session.laptopName, session.address)
-            listener.onButtonsWork(false)
-            try {
-                val reason = session.play()
-                if (reason != null) {
-                    listener.onStopped(reason)
-                    return
-                }
-            } catch (_: IOException) {
-                // The network changed under us. Look again.
-            } finally {
-                session.socket.close()
+            if (!waiting) listener.onSearching(again)
+            val session = connect(waiting)
+            if (stopped) {
+                session?.socket?.close()
+                return
             }
+            val reason = if (session == null) failure else play(session)
+            again = true
+            waiting = (reason == StopReason.LAPTOP_QUIT || reason == StopReason.NOT_FOUND) && waits()
+            if (waiting) {
+                listener.onWaiting()
+            } else if (reason != null) {
+                listener.onStopped(reason)
+                return
+            }
+        }
+    }
+
+    /** Returns why it ended for good, or null if the laptop is worth looking for again. */
+    private fun play(session: Session): StopReason? {
+        listener.onConnected(session.laptopName, session.address)
+        listener.onButtonsWork(false)
+        return try {
+            session.play()
+        } catch (_: IOException) {
+            null // The network changed under us. Look again.
+        } finally {
+            session.socket.close()
         }
     }
 
     // ---- Finding the laptop ----
 
-    private fun connect(): Session? {
+    private var failure = StopReason.NOT_FOUND
+
+    /** Returns null after giving up, with the reason in [failure]. While [patient] it never gives up. */
+    private fun connect(patient: Boolean): Session? {
         val startedAt = now()
         var unknownSince = 0L
         while (!stopped) {
@@ -114,22 +134,23 @@ class SpeakerClient(
             val socket = try {
                 openSocket(targets.map { it.address })
             } catch (_: IOException) {
-                Thread.sleep(500)
-                if (now() - startedAt > giveUpAfterMs) break
+                Thread.sleep(if (patient) 5000 else 500)
+                if (!patient && now() - startedAt > giveUpAfterMs) break
                 continue
             }
             var keep = false
             try {
-                socket.soTimeout = 50
+                socket.soTimeout = if (patient) 1000 else 50
                 val phoneNonce = ByteArray(16).also(random::nextBytes)
                 val body = Protocol.helloBody(phoneNonce, phoneId, phoneName)
                 val hello = Protocol.sealSetup(Protocol.HELLO, keyId, helloKey, ByteArray(12).also(random::nextBytes), body)
-                val roundEnds = now() + 4000
-                var nextHello = 0L
+                val roundEnds = now() + if (patient) 15_000 else 4000
+                // A laptop app that is just closing would still answer.
+                var nextHello = if (patient) now() + 2000 else 0L
 
                 while (!stopped && now() < roundEnds) {
                     if (now() >= nextHello) {
-                        nextHello = now() + 300
+                        nextHello = now() + if (patient) 5000 else 300
                         for (target in targets) send(socket, hello, target)
                     }
                     val (packet, from) = receive(socket) ?: continue
@@ -156,17 +177,17 @@ class SpeakerClient(
                     }
                 }
             } catch (_: IOException) {
-                Thread.sleep(200) // the network dropped: try again with a new socket
+                Thread.sleep(if (patient) 5000 else 200) // the network dropped: try again with a new socket
             } finally {
                 if (!keep) socket.close()
             }
-            if (now() - startedAt > giveUpAfterMs) break
+            if (!patient && now() - startedAt > giveUpAfterMs) break
         }
-        return if (stopped) null else fail(StopReason.NOT_FOUND)
+        return fail(StopReason.NOT_FOUND)
     }
 
     private fun fail(reason: StopReason): Session? {
-        listener.onStopped(reason)
+        failure = reason
         return null
     }
 
@@ -223,6 +244,7 @@ class SpeakerClient(
                     Protocol.BYE -> return when (opened.body.firstOrNull()?.toInt()) {
                         2 -> StopReason.ANOTHER_PHONE
                         3 -> StopReason.REMOVED
+                        4 -> StopReason.LAPTOP_DISCONNECTED
                         else -> StopReason.LAPTOP_QUIT
                     }
                 }

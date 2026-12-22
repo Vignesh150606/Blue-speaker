@@ -102,7 +102,7 @@ public sealed class SpeakerServer : IDisposable
         }
     }
 
-    public void Disconnect() => End(ByeReason.Quit);
+    public void Disconnect() => End(ByeReason.Disconnected);
 
     public void Forget(PairedPhone phone)
     {
@@ -283,6 +283,7 @@ public sealed class SpeakerServer : IDisposable
 
         lock (_gate)
         {
+            if (_closing) return;
             byte[]? secret = Protocol.KeyId(PairingSecret).AsSpan().SequenceEqual(keyId)
                 ? PairingSecret
                 : _phones.FirstOrDefault(p => Protocol.KeyId(p.Secret).AsSpan().SequenceEqual(keyId))?.Secret;
@@ -385,8 +386,8 @@ public sealed class SpeakerServer : IDisposable
 
     public void Dispose()
     {
+        lock (_gate) _closing = true; // first, or a phone that waits for this laptop would come straight back
         End(ByeReason.Quit);
-        lock (_gate) _closing = true;
         _source.Data -= OnSound;
         _timer.Dispose();
         _source.Dispose();
