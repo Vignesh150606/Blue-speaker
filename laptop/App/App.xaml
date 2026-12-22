@@ -92,7 +92,7 @@
       </Setter>
     </Style>
     <Style x:Key="Volume" TargetType="Slider">
-      <Setter Property="Maximum" Value="100"/>
+      <Setter Property="Maximum" Value="200"/>
       <Setter Property="SmallChange" Value="7"/>
       <Setter Property="LargeChange" Value="20"/>
       <Setter Property="IsMoveToPointEnabled" Value="True"/>
@@ -101,6 +101,9 @@
       <Setter Property="Template">
         <Setter.Value>
           <ControlTemplate TargetType="Slider">
+            <Grid>
+            <!-- Marks 100 %. Beyond it is extra loudness. -->
+            <Rectangle Width="2" Height="24" HorizontalAlignment="Center" Fill="{StaticResource FeltBrush}"/>
             <Track x:Name="PART_Track" Height="24">
               <Track.DecreaseRepeatButton>
                 <RepeatButton Style="{StaticResource TrackPart}" Command="Slider.DecreaseLarge" Background="{StaticResource PaperBrush}"/>
@@ -118,6 +121,7 @@
                 </Thumb>
               </Track.Thumb>
             </Track>
+            </Grid>
           </ControlTemplate>
         </Setter.Value>
       </Setter>

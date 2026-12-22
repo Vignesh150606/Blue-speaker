@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'grille.dart';
 import 'scan.dart';
+import 'sound.dart';
 import 'speaker.dart';
 import 'style.dart';
 
@@ -39,6 +40,10 @@ class _HomeScreenState extends State<HomeScreen> {
       onHide: () => _setVisible(false),
     );
     _states = widget.speaker.states.listen((state) {
+      // The sound settings make no sense without a laptop.
+      if (mounted && _state.phase == Phase.connected && state.phase != Phase.connected) {
+        Navigator.of(context).popUntil((route) => route.isFirst);
+      }
       setState(() => _state = state);
       _readMeter();
       _loadLaptops();
@@ -133,6 +138,7 @@ class _HomeScreenState extends State<HomeScreen> {
           widget.speaker.setMode(mode);
         },
         onResume: widget.speaker.resume,
+        onSound: () => showSoundSettings(context, widget.speaker),
         onDisconnect: widget.speaker.disconnect,
       ),
       Phase.searching || Phase.reconnecting => _Searching(
@@ -362,6 +368,7 @@ class _Playing extends StatelessWidget {
     required this.onPress,
     required this.onMode,
     required this.onResume,
+    required this.onSound,
     required this.onDisconnect,
   });
 
@@ -372,6 +379,7 @@ class _Playing extends StatelessWidget {
   final ValueChanged<MediaButton> onPress;
   final ValueChanged<Mode> onMode;
   final VoidCallback onResume;
+  final VoidCallback onSound;
   final VoidCallback onDisconnect;
 
   @override
@@ -407,7 +415,15 @@ class _Playing extends StatelessWidget {
         _ModeSwitch(mode: mode, onMode: onMode),
       ],
       const SizedBox(height: 10),
-      Center(child: TextButton(onPressed: onDisconnect, child: const Text('Disconnect'))),
+      Center(
+        child: Wrap(
+          spacing: 28,
+          children: [
+            TextButton(onPressed: onSound, child: const Text('Sound')),
+            TextButton(onPressed: onDisconnect, child: const Text('Disconnect')),
+          ],
+        ),
+      ),
     ],
   );
 }

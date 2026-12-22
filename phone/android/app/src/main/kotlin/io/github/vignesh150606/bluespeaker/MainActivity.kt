@@ -11,16 +11,17 @@ import io.flutter.plugin.common.MethodChannel
 import io.github.vignesh150606.bluespeaker.engine.Laptop
 import io.github.vignesh150606.bluespeaker.engine.Mode
 import io.github.vignesh150606.bluespeaker.engine.PairingCode
+import kotlin.math.roundToInt
 
 /** Connects the Flutter screens to the speaker. */
 class MainActivity : FlutterActivity() {
     private val main = Handler(Looper.getMainLooper())
-    private val settings by lazy { getSharedPreferences("settings", MODE_PRIVATE) }
+    private val settings by lazy { Speaker.settings(this) }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
-        Speaker.playout.mode = Mode.valueOf(settings.getString("mode", null) ?: Mode.VIDEO.name)
+        Speaker.load(this)
 
         MethodChannel(messenger, "bluespeaker").setMethodCallHandler { call, result ->
             when (call.method) {
@@ -40,6 +41,20 @@ class MainActivity : FlutterActivity() {
                     val mode = Mode.valueOf(call.arguments as String)
                     Speaker.playout.mode = mode
                     settings.edit().putString("mode", mode.name).apply()
+                    result.success(null)
+                }
+                "sound" -> result.success(
+                    listOf(
+                        Speaker.volume.get(), Speaker.playout.tone.bass.roundToInt(), Speaker.playout.tone.treble.roundToInt(),
+                        Speaker.output?.onSpeaker == true,
+                    ),
+                )
+                "setVolume" -> { Speaker.volume.set(call.arguments as Int); result.success(null) }
+                "setTone" -> {
+                    val (bass, treble) = (call.arguments as List<*>).map { (it as Int).toFloat() }
+                    Speaker.playout.tone.bass = bass
+                    Speaker.playout.tone.treble = treble
+                    settings.edit().putFloat("bass", bass).putFloat("treble", treble).apply()
                     result.success(null)
                 }
                 else -> result.notImplemented()

@@ -27,20 +27,11 @@ import android.provider.Settings
 import io.github.vignesh150606.bluespeaker.Speaker.Phase
 import io.github.vignesh150606.bluespeaker.engine.Laptop
 import io.github.vignesh150606.bluespeaker.engine.MediaButton
-import io.github.vignesh150606.bluespeaker.engine.PhoneVolume
 import io.github.vignesh150606.bluespeaker.engine.SpeakerClient
 import io.github.vignesh150606.bluespeaker.engine.SpeakerListener
 import io.github.vignesh150606.bluespeaker.engine.StopReason
 import java.net.InetSocketAddress
 import kotlin.concurrent.thread
-import kotlin.math.roundToInt
-
-/** Android counts volume in steps, often 15 of them. */
-private class MediaVolume(private val audio: AudioManager) : PhoneVolume {
-    private val steps = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-    override fun get() = (audio.getStreamVolume(AudioManager.STREAM_MUSIC) * 100f / steps).roundToInt()
-    override fun set(percent: Int) = audio.setStreamVolume(AudioManager.STREAM_MUSIC, (percent * steps / 100f).roundToInt(), 0)
-}
 
 /** Keeps playing while the screen is off or another app is open. */
 class SpeakerService : Service() {
@@ -63,6 +54,7 @@ class SpeakerService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        Speaker.load(this)
         audio = getSystemService(AudioManager::class.java)
         focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
             .setAudioAttributes(AudioOutput.ATTRIBUTES)
@@ -149,7 +141,7 @@ class SpeakerService : Service() {
                 stopSelf()
             }
         }
-        mine = SpeakerClient(laptop, store.phoneId, name, Speaker.playout, listener, MediaVolume(audio), LocalNetwork(this)::openSocket)
+        mine = SpeakerClient(laptop, store.phoneId, name, Speaker.playout, listener, Speaker.volume, LocalNetwork(this)::openSocket)
         val previous = client
         client = mine
         thread(name = "Network") {
@@ -237,6 +229,7 @@ class SpeakerService : Service() {
         session.release()
         Speaker.output?.stop()
         Speaker.output = null
+        Speaker.playout.tone.boost = 0f // never start loud next time
         audio.abandonAudioFocusRequest(focus)
         if (wakeLock.isHeld) {
             wakeLock.release()

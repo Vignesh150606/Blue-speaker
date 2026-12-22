@@ -13,6 +13,10 @@ typedef Laptop = ({String id, String name});
 /// Buttons that control what the laptop plays.
 enum MediaButton { playPause, next, previous }
 
+/// Volume in percent, where above 100 is extra loudness that only the phone's own speaker
+/// gets, and bass and treble in decibels.
+typedef Sound = ({int volume, int bass, int treble, bool canGoLouder});
+
 /// Loudness from 0 to 1, delay behind the laptop, how often the sound has stopped, and
 /// whether the laptop has made any sound just now.
 typedef Meter = ({double level, int delayMs, int interruptions, bool sounding});
@@ -68,6 +72,14 @@ class Speaker {
   Future<void> forget(String id) => _calls.invokeMethod('forget', id);
   Future<Mode> mode() async => _parse(Mode.values, await _calls.invokeMethod<String>('mode'))!;
   Future<void> setMode(Mode mode) => _calls.invokeMethod('setMode', mode.name.toUpperCase());
+
+  Future<Sound> sound() async {
+    final list = (await _calls.invokeListMethod<Object?>('sound'))!;
+    return (volume: list[0] as int, bass: list[1] as int, treble: list[2] as int, canGoLouder: list[3] as bool);
+  }
+
+  Future<void> setVolume(int percent) => _calls.invokeMethod('setVolume', percent);
+  Future<void> setTone({required int bass, required int treble}) => _calls.invokeMethod('setTone', [bass, treble]);
 
   static String _kotlinName(Enum value) =>
       value.name.replaceAllMapped(RegExp('[A-Z]'), (match) => '_${match[0]}').toUpperCase();

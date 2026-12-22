@@ -41,6 +41,13 @@ class FakeSpeaker implements Speaker {
   Future<void> press(MediaButton button) async => calls.add('press ${button.name}');
   @override
   Future<void> resume() async => calls.add('resume');
+  Sound current = (volume: 60, bass: 0, treble: 0, canGoLouder: true);
+  @override
+  Future<Sound> sound() async => current;
+  @override
+  Future<void> setVolume(int percent) async => calls.add('volume $percent');
+  @override
+  Future<void> setTone({required int bass, required int treble}) async => calls.add('tone $bass $treble');
   @override
   Future<void> setMode(Mode mode) async => calls.add('mode ${mode.name}');
   @override
@@ -177,6 +184,42 @@ void main() {
       await tester.tap(find.byTooltip(name));
     }
     expect(speaker.calls, ['press previous', 'press playPause', 'press next']);
+  });
+
+  testWidgets('sound settings', (tester) async {
+    final speaker = FakeSpeaker(first: connected);
+    await show(tester, speaker);
+    Future<void> settle() async {
+      for (var i = 0; i < 12; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+    }
+
+    await tester.tap(find.text('Sound'));
+    await settle();
+    expect(find.text('60 %'), findsOneWidget);
+
+    await tester.drag(find.byType(Slider).at(0), const Offset(75, 0));
+    await tester.drag(find.byType(Slider).at(1), const Offset(80, 0));
+    expect(speaker.calls.last, startsWith('tone '));
+    final volume = int.parse(speaker.calls.lastWhere((call) => call.startsWith('volume')).split(' ')[1]);
+    expect(volume, greaterThan(100));
+
+    speaker.current = (volume: 140, bass: 5, treble: -2, canGoLouder: true);
+    await settle();
+    expect(find.text('140 %'), findsOneWidget);
+    expect(find.text('+5'), findsOneWidget);
+    await shoot(tester, 'phone-sound');
+
+    // Headphones are plugged in.
+    speaker.current = (volume: 100, bass: 5, treble: -2, canGoLouder: false);
+    await settle();
+    expect(tester.widget<Slider>(find.byType(Slider).at(0)).max, 100);
+
+    // The connection ends while the settings are open.
+    speaker.stateEvents.add(const SpeakerState(laptop: 'VIGNESH', problem: Problem.laptopQuit));
+    await settle();
+    expect(find.text('Reset bass and treble'), findsNothing);
   });
 
   testWidgets('an older laptop app gets no buttons', (tester) async {

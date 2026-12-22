@@ -1,5 +1,8 @@
 package io.github.vignesh150606.bluespeaker
 
+import android.content.Context
+import android.content.SharedPreferences
+import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
 import io.github.vignesh150606.bluespeaker.engine.Mode
@@ -23,6 +26,21 @@ object Speaker {
     private val main = Handler(Looper.getMainLooper())
     val playout = Playout(Mode.VIDEO)
     var output: AudioOutput? = null
+    lateinit var volume: MediaVolume
+        private set
+
+    /** Brings back the saved settings. Both the screen and the service may be first to need them. */
+    fun load(context: Context) {
+        if (::volume.isInitialized) return
+        volume = MediaVolume(context.applicationContext.getSystemService(AudioManager::class.java))
+        val saved = settings(context)
+        playout.mode = Mode.valueOf(saved.getString("mode", null) ?: Mode.VIDEO.name)
+        playout.tone.bass = saved.getFloat("bass", 0f)
+        playout.tone.treble = saved.getFloat("treble", 0f)
+    }
+
+    fun settings(context: Context): SharedPreferences =
+        context.applicationContext.getSharedPreferences("settings", Context.MODE_PRIVATE)
 
     /** Called on the main thread. */
     var onChange: ((State) -> Unit)? = null

@@ -293,6 +293,25 @@ public sealed class ServerTests : IDisposable
     }
 
     [Fact]
+    public void VolumeGoesUpToTwoHundred()
+    {
+        using FakePhone phone = Connected();
+        phone.Ping(volume: [100, 0, 0, 0]);
+        phone.Wait(Protocol.Status);
+        Assert.Equal(100, _server.Volume);
+
+        _server.SetVolume(170);
+        phone.Ping(volume: [100, 0, 0, 0]);
+        Assert.Equal([1, 170], phone.Wait(Protocol.Status)!.Value.Body[17..19]);
+        phone.Ping(volume: [170, 1, 0, 0]);
+        phone.Wait(Protocol.Status);
+        Assert.Equal(170, _server.Volume);
+
+        _server.SetVolume(999);
+        Assert.Equal(200, _server.Volume);
+    }
+
+    [Fact]
     public void EveryButtonPressCountsOnce()
     {
         using FakePhone phone = Connected();

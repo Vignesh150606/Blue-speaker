@@ -89,6 +89,9 @@ public sealed class SpeakerServer : IDisposable
     /// <summary>The phone's volume in percent. Null without a phone, or if its app is too old to say.</summary>
     public int? Volume { get { lock (_gate) return _active?.Volume; } }
 
+    /// <summary>100 is the most Android offers. Above that the phone makes the sound itself louder.</summary>
+    public const byte MaxVolume = 200;
+
     public void SetVolume(int percent)
     {
         lock (_gate)

@@ -29,7 +29,7 @@ interface SpeakerListener {
     fun onButtonsWork(work: Boolean)
 }
 
-/** The phone's media volume, in percent. */
+/** The phone's volume: 0 to 100 is what Android offers, up to 200 is extra loudness on top. */
 interface PhoneVolume {
     fun get(): Int
     fun set(percent: Int)
@@ -249,7 +249,7 @@ class SpeakerClient(
             val request = body.get().toInt() and 0xff
             val percent = body.get().toInt() and 0xff
             if (request != 0 && request != volumeRequest) {
-                volume.set(percent.coerceAtMost(100))
+                volume.set(percent.coerceAtMost(200))
                 volumeRequest = request
             }
             if (body.remaining() < 1) return

@@ -2,6 +2,7 @@ package io.github.vignesh150606.bluespeaker
 
 import android.content.Context
 import android.media.AudioAttributes
+import android.media.AudioDeviceInfo
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioTimestamp
@@ -23,6 +24,8 @@ class AudioOutput(context: Context, private val playout: Playout) {
     @Volatile var level = 0f; private set
     /** False once the laptop has been quiet for a moment, as after pausing a video. */
     @Volatile var sounding = false; private set
+    /** Playing on the phone's own speaker, not on headphones or another device. */
+    @Volatile var onSpeaker = false; private set
     /** How long the phone itself takes between receiving sound and playing it. */
     @Volatile var latencyMs = 0; private set
 
@@ -67,6 +70,11 @@ class AudioOutput(context: Context, private val playout: Playout) {
                     quiet = 0
                 }
 
+                if (written % (Protocol.SAMPLE_RATE / 10) == 0L) {
+                    // Unknown for a moment after starting. Then keep the last answer.
+                    track.routedDevice?.type?.let { onSpeaker = it == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER || it == TYPE_BUILTIN_SPEAKER_SAFE }
+                    if (!onSpeaker) playout.tone.boost = 0f
+                }
                 if (written % (Protocol.SAMPLE_RATE / 2) == 0L) {
                     // Start with the shortest delay, and give the phone more slack only if it stutters.
                     if (track.underrunCount > underruns) {
@@ -106,6 +114,7 @@ class AudioOutput(context: Context, private val playout: Playout) {
     }
 
     companion object {
+        private const val TYPE_BUILTIN_SPEAKER_SAFE = 24 // has a name only from Android 11 on
         private const val SILENT_AFTER = 500 / Protocol.MS_PER_PACKET
         private const val REST_AFTER = 10_000 / Protocol.MS_PER_PACKET
 

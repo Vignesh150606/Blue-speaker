@@ -30,7 +30,7 @@ public partial class MainWindow : Window
         _mute = new LaptopMute(settings);
         MuteSwitch.IsChecked = settings.MuteLaptop;
         _keys = new VolumeKeys(this);
-        _keys.StepPressed += direction => ChangeVolume(volume => volume + direction * VolumeStep);
+        _keys.StepPressed += direction => ChangeVolume(volume => StepVolume(volume, direction));
         _keys.MutePressed += () => ChangeVolume(ToggleMute);
         Grille.Level = () => _level;
 
@@ -85,6 +85,8 @@ public partial class MainWindow : Window
         _keys.Set(keys);
         VolumeRow.Visibility = volume is null ? Visibility.Collapsed : Visibility.Visible;
         VolumeHint.Text = volume is null ? "Set the volume on the phone. To set it here, update the phone app."
+            : volume > 100 ? "Extra loud. Quiet videos gain the most. If it sounds rough, turn it down a little."
+            : volume == 100 && VolumeSlider.Value > 100 ? "The phone gets extra loud only on its own speaker, not on headphones."
             : keys ? "The volume keys on this laptop now control the phone." : "";
         VolumeHint.Visibility = VolumeHint.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         if (volume is null) return;
@@ -97,9 +99,13 @@ public partial class MainWindow : Window
     void ChangeVolume(Func<int, int> change)
     {
         if (_server.Volume is not { } now) return;
-        _server.SetVolume(Math.Clamp(change(now), 0, 100));
+        _server.SetVolume(Math.Clamp(change(now), 0, SpeakerServer.MaxVolume));
         ShowVolume();
     }
+
+    /// <summary>The keys stop at 100 %. Going beyond is a choice made with the slider.</summary>
+    static int StepVolume(int volume, int direction) =>
+        direction > 0 ? Math.Max(volume, Math.Min(volume + VolumeStep, 100)) : volume - VolumeStep;
 
     int ToggleMute(int volume)
     {
@@ -110,7 +116,9 @@ public partial class MainWindow : Window
 
     void OnVolumeSlider(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
-        if (!_showingVolume) ChangeVolume(_ => (int)Math.Round(e.NewValue));
+        if (_showingVolume) return;
+        int percent = (int)Math.Round(e.NewValue);
+        ChangeVolume(_ => Math.Abs(percent - 100) < 5 ? 100 : percent); // easy to stop exactly at 100
     }
 
     void OnDisconnect(object sender, RoutedEventArgs e) => _server.Disconnect();

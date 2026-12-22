@@ -53,6 +53,8 @@ class Playout(mode: Mode = Mode.VIDEO) {
 
     private val resampler = Resampler(::nextPacket)
 
+    val tone = Tone()
+
     /** Packets that never arrived and were covered up. */
     @Volatile var lost = 0L; private set
     /** Times the sound stopped because nothing had arrived in time. */
@@ -131,6 +133,7 @@ class Playout(mode: Mode = Mode.VIDEO) {
     @Synchronized
     fun read(out: ShortArray) {
         resampler.read(out, ratio())
+        tone.process(out)
         var sum = 0.0
         for (s in out) sum += s.toDouble() * s
         level = (sqrt(sum / out.size) / 32768).toFloat()

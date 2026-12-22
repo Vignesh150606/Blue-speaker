@@ -32,7 +32,7 @@ sealed class PhoneSession : IDisposable
     public bool Active { get; private set; }
     public long LastHeard { get; private set; } = Environment.TickCount64;
     public long Resent { get; private set; }
-    /// <summary>The phone's volume in percent, or null if its app is too old to say.</summary>
+    /// <summary>The phone's volume in percent, up to <see cref="SpeakerServer.MaxVolume"/>, or null if its app is too old to say.</summary>
     public int? Volume { get; private set; }
 
     public PhoneSession(Socket socket, PairedPhone phone, byte[] phoneNonce, EndPoint address, string laptopName)
@@ -64,7 +64,7 @@ sealed class PhoneSession : IDisposable
                 _lastPhoneClock = BinaryPrimitives.ReadInt64BigEndian(body);
                 Active = true;
                 // Until the phone has followed the latest request, what it reports is out of date.
-                if (body.Length >= 12 && body[11] == _volumeRequest) Volume = Math.Min(body[10], (byte)100);
+                if (body.Length >= 12 && body[11] == _volumeRequest) Volume = Math.Min(body[10], SpeakerServer.MaxVolume);
                 if (body.Length >= 14 && body[12] != 0 && body[12] != _lastPress)
                 {
                     // Repeated until the phone hears it was done, so do each number once.
@@ -128,7 +128,7 @@ sealed class PhoneSession : IDisposable
     /// <summary>Goes out with the next STATUS, and with every one after it, so a lost packet does not matter.</summary>
     public void AskForVolume(int percent)
     {
-        _wantedVolume = (byte)Math.Clamp(percent, 0, 100);
+        _wantedVolume = (byte)Math.Clamp(percent, 0, SpeakerServer.MaxVolume);
         _volumeRequest = _volumeRequest == 255 ? (byte)1 : (byte)(_volumeRequest + 1);
         Volume = _wantedVolume;
     }
