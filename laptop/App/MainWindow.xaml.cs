@@ -12,12 +12,15 @@ public partial class MainWindow : Window
 
     readonly Settings _settings;
     readonly SpeakerServer _server;
+    readonly LoopbackSource _source;
     /// <summary>One press of a volume key, in percent. Phones usually have 15 steps.</summary>
     const int VolumeStep = 7;
 
     readonly LaptopMute _mute;
     readonly VolumeKeys _keys;
     int _volumeBeforeMute;
+    static readonly SoundApp AllApps = new("", "All apps");
+    bool _listingApps;
     bool _showingVolume;
     PairedPhone? _phone;
     string? _captureProblem;
@@ -35,7 +38,8 @@ public partial class MainWindow : Window
         _keys.MutePressed += () => ChangeVolume(ToggleMute);
         Grille.Level = () => _level;
 
-        var source = new LoopbackSource();
+        var source = _source = new LoopbackSource { Program = settings.SoundFrom?.Program };
+        ListApps([]);
         source.ProblemChanged += problem => OnUi(() => { _captureProblem = problem; Refresh(); });
         _server = new SpeakerServer(new ServerOptions(settings.LaptopId, Environment.MachineName), source, settings.Phones);
         _server.Level += level => _level = level;
@@ -78,6 +82,7 @@ public partial class MainWindow : Window
 
         bool offline = NetworkAddresses.Find().All(a => a.Rank == 2);
         Problem.Text = _captureProblem ??
+            (playing && _source.ProgramIsMissing ? $"{_settings.SoundFrom?.Name} is not open on this laptop, so there is nothing to hear yet." : null) ??
             (offline && !playing ? "This laptop is not on a network. Join the same Wi-Fi as the phone, or the phone\u2019s hotspot." : "");
         Problem.Visibility = Problem.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         if (!playing) Code.Text = _server.PairingCode();
@@ -99,6 +104,27 @@ public partial class MainWindow : Window
         VolumeSlider.Value = volume.Value;
         _showingVolume = false;
         VolumeText.Text = $"{volume} %";
+    }
+
+    /// <summary>Shows the apps to choose from, and always the chosen one, even while it is closed.</summary>
+    void ListApps(IReadOnlyList<SoundApp> apps)
+    {
+        SoundApp chosen = _settings.SoundFrom is { } saved
+            ? apps.FirstOrDefault(a => a.Program.Equals(saved.Program, StringComparison.OrdinalIgnoreCase)) ?? saved : AllApps;
+        _listingApps = true;
+        SoundFrom.ItemsSource = new[] { AllApps, chosen }.Concat(apps).Distinct().ToList();
+        SoundFrom.SelectedItem = chosen;
+        _listingApps = false;
+    }
+
+    void OnSoundFromOpened(object sender, EventArgs e) => ListApps(SoundApps.List());
+
+    void OnSoundFrom(object sender, SelectionChangedEventArgs e)
+    {
+        if (_listingApps || SoundFrom.SelectedItem is not SoundApp app) return;
+        _settings.SoundFrom = app == AllApps ? null : app;
+        _settings.Save();
+        _source.Program = _settings.SoundFrom?.Program;
     }
 
     void ChangeVolume(Func<int, int> change)

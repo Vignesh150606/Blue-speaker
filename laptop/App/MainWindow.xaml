@@ -57,6 +57,11 @@
                     AutomationProperties.Name="Phone volume"/>
           </DockPanel>
           <TextBlock x:Name="VolumeHint" Style="{StaticResource Body}" Margin="0,8,0,0"/>
+          <DockPanel Margin="0,16,0,0">
+            <TextBlock Style="{StaticResource Body}" Text="Sound from" Foreground="{StaticResource PaperBrush}" VerticalAlignment="Center"/>
+            <ComboBox x:Name="SoundFrom" Style="{StaticResource Choice}" Margin="14,0,0,0" DisplayMemberPath="Name"
+                      DropDownOpened="OnSoundFromOpened" SelectionChanged="OnSoundFrom" AutomationProperties.Name="Sound from"/>
+          </DockPanel>
           <Button Style="{StaticResource MainButton}" Content="Disconnect" HorizontalAlignment="Left" Margin="0,22,0,0" Click="OnDisconnect"/>
         </StackPanel>
 

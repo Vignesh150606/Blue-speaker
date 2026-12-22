@@ -41,7 +41,7 @@ fun main(args: Array<String>) {
     val laptop = Laptop(code.laptopId, code.secret, "laptop", code.addresses, code.port)
     val client = SpeakerClient(laptop, ByteArray(16) { 5 }, "Test harness", playout, listener, volume, openSocket = {
         LossySocket(loss).apply { reuseAddress = true; receiveBufferSize = 512 * 1024; bind(InetSocketAddress(0)) }
-    }, waits = { args.getOrNull(5) == "wait" })
+    }, waits = { "wait" in args })
     val network = thread { client.run() }
 
     val out = ByteBuffer.allocate(44 + seconds * 192000).order(ByteOrder.LITTLE_ENDIAN)
@@ -51,7 +51,8 @@ fun main(args: Array<String>) {
     val begin = System.nanoTime()
     println("start " + System.currentTimeMillis())
     for (step in 0 until seconds * 200) {
-        if (step == 500) MediaButton.entries.forEach { repeat(2) { _ -> client.press(it) } }
+        // Only on request: these reach whatever the laptop is really playing.
+        if (step == 500 && "press" in args) MediaButton.entries.forEach { repeat(2) { _ -> client.press(it) } }
         if (step == seconds * 150) { volume.percent = 20; listener.say("phone buttons: volume 20") }
         val due = begin + (step * 5_000_000L / (1 + ppm / 1e6)).toLong()
         while (true) {

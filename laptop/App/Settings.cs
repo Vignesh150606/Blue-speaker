@@ -9,7 +9,7 @@ namespace BlueSpeaker.App;
 public sealed class Settings
 {
     sealed record SavedPhone(byte[] Id, string Name, byte[] ProtectedSecret);
-    sealed record Saved(byte[] LaptopId, bool MuteLaptop, List<SavedPhone> Phones, List<string>? MutedDevices);
+    sealed record Saved(byte[] LaptopId, bool MuteLaptop, List<SavedPhone> Phones, List<string>? MutedDevices, SoundApp? SoundFrom = null);
 
     static readonly string DefaultFile = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "BlueSpeaker", "settings.json");
@@ -19,6 +19,8 @@ public sealed class Settings
 
     public byte[] LaptopId { get; private set; } = RandomNumberGenerator.GetBytes(Protocol.IdSize);
     public bool MuteLaptop { get; set; } = true;
+    /// <summary>The one app to send to the phone, or null for all.</summary>
+    public SoundApp? SoundFrom { get; set; }
     public IReadOnlyList<PairedPhone> Phones { get; set; } = [];
     /// <summary>Outputs this app has muted and not yet restored. Not empty at start means the last run crashed.</summary>
     public List<string> MutedDevices { get; set; } = [];
@@ -32,6 +34,7 @@ public sealed class Settings
             LaptopId = saved.LaptopId;
             MuteLaptop = saved.MuteLaptop;
             MutedDevices = saved.MutedDevices ?? [];
+            SoundFrom = saved.SoundFrom;
             Phones = [.. saved.Phones.Select(p => new PairedPhone(p.Id, p.Name,
                 ProtectedData.Unprotect(p.ProtectedSecret, null, DataProtectionScope.CurrentUser)))];
         }
@@ -48,7 +51,7 @@ public sealed class Settings
             var saved = new Saved(LaptopId, MuteLaptop,
                 [.. Phones.Select(p => new SavedPhone(p.PhoneId, p.Name,
                     ProtectedData.Protect(p.Secret, null, DataProtectionScope.CurrentUser)))],
-                [.. MutedDevices]);
+                [.. MutedDevices], SoundFrom);
             try
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(_file)!);
