@@ -31,8 +31,13 @@ fun main(args: Array<String>) {
         override fun onConnected(laptopName: String, address: InetSocketAddress) = say("connected to $laptopName at $address")
         override fun onStopped(reason: StopReason) = say("stopped: $reason")
     }
+    val volume = object : PhoneVolume {
+        @Volatile var percent = 47
+        override fun get() = percent
+        override fun set(percent: Int) { this.percent = percent; listener.say("volume set to $percent") }
+    }
     val laptop = Laptop(code.laptopId, code.secret, "laptop", code.addresses, code.port)
-    val client = SpeakerClient(laptop, ByteArray(16) { 5 }, "Test harness", playout, listener, openSocket = {
+    val client = SpeakerClient(laptop, ByteArray(16) { 5 }, "Test harness", playout, listener, volume, openSocket = {
         LossySocket(loss).apply { reuseAddress = true; receiveBufferSize = 512 * 1024; bind(InetSocketAddress(0)) }
     })
     val network = thread { client.run() }
@@ -44,6 +49,7 @@ fun main(args: Array<String>) {
     val begin = System.nanoTime()
     println("start " + System.currentTimeMillis())
     for (step in 0 until seconds * 200) {
+        if (step == seconds * 150) { volume.percent = 20; listener.say("phone buttons: volume 20") }
         val due = begin + (step * 5_000_000L / (1 + ppm / 1e6)).toLong()
         while (true) {
             val wait = due - System.nanoTime()

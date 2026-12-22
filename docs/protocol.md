@@ -66,9 +66,9 @@ and the counter. Each type counts separately, so a nonce is never used twice.
 | Type | Name | From | Encrypted contents |
 |---|---|---|---|
 | 0x10 | AUDIO | laptop | 240 frames of 48 kHz 16-bit stereo, or nothing for silence |
-| 0x11 | STATUS | laptop | next audio counter (8), idle flag (1), time from the last PING (8) |
+| 0x11 | STATUS | laptop | next audio counter (8), idle flag (1), time from the last PING (8), volume request number (1), wanted volume in percent (1) |
 | 0x12 | BYE | laptop | reason (1): 1 quit, 2 another phone took over, 3 removed |
-| 0x20 | PING | phone | phone's clock (8), buffered ms (2) |
+| 0x20 | PING | phone | phone's clock (8), buffered ms (2), volume in percent (1), last volume request followed (1) |
 | 0x21 | RESEND | phone | up to 32 of: first audio counter (8), count (1) |
 | 0x22 | BYE | phone | nothing |
 
@@ -76,4 +76,7 @@ and the counter. Each type counts separately, so a nonce is never used twice.
 - A resent packet is the original bytes again, so the nonce rule still holds.
 - PING goes out every 500 ms, and each one is answered with a STATUS. After 5 s without one, the laptop ends the session.
 - STATUS also goes out at once when sound stops, so the phone knows nothing was lost.
+- The volume fields were added in app version 0.2.0. Both sides accept packets without them.
+- The laptop repeats its last volume request in every STATUS. The phone follows each number
+  once, so its own volume buttons keep working. Request number 0 means nothing was asked.
 - The phone treats 3 s without any packet as a lost connection and starts over.

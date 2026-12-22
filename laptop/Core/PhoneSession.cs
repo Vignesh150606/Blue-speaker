@@ -19,6 +19,8 @@ sealed class PhoneSession : IDisposable
     ulong _nextAudio, _nextStatus, _nextBye;
     ulong? _lastPing, _lastResend;
     long _lastPhoneClock;
+    /// <summary>Numbers each volume the laptop asks for. 0 means it has not asked yet.</summary>
+    byte _volumeRequest, _wantedVolume;
 
     public PairedPhone Phone { get; }
     public uint Id { get; }
@@ -28,6 +30,8 @@ sealed class PhoneSession : IDisposable
     public bool Active { get; private set; }
     public long LastHeard { get; private set; } = Environment.TickCount64;
     public long Resent { get; private set; }
+    /// <summary>The phone's volume in percent, or null if its app is too old to say.</summary>
+    public int? Volume { get; private set; }
 
     public PhoneSession(Socket socket, PairedPhone phone, byte[] phoneNonce, EndPoint address, string laptopName)
     {
@@ -57,6 +61,8 @@ sealed class PhoneSession : IDisposable
             case Protocol.Ping when body.Length >= 8 && IsNew(ref _lastPing, counter):
                 _lastPhoneClock = BinaryPrimitives.ReadInt64BigEndian(body);
                 Active = true;
+                // Until the phone has followed the latest request, what it reports is out of date.
+                if (body.Length >= 12 && body[11] == _volumeRequest) Volume = Math.Min(body[10], (byte)100);
                 break;
             case Protocol.Resend when Active && IsNew(ref _lastResend, counter):
                 ResendAudio(body);
@@ -103,12 +109,22 @@ sealed class PhoneSession : IDisposable
         Send(packet);
     }
 
+    /// <summary>Goes out with the next STATUS, and with every one after it, so a lost packet does not matter.</summary>
+    public void AskForVolume(int percent)
+    {
+        _wantedVolume = (byte)Math.Clamp(percent, 0, 100);
+        _volumeRequest = _volumeRequest == 255 ? (byte)1 : (byte)(_volumeRequest + 1);
+        Volume = _wantedVolume;
+    }
+
     public void SendStatus(bool idle)
     {
-        Span<byte> body = stackalloc byte[17];
+        Span<byte> body = stackalloc byte[19];
         BinaryPrimitives.WriteUInt64BigEndian(body, _nextAudio);
         body[8] = idle ? (byte)1 : (byte)0;
         BinaryPrimitives.WriteInt64BigEndian(body[9..], _lastPhoneClock);
+        body[17] = _volumeRequest;
+        body[18] = _wantedVolume;
         Send(_toPhone.Seal(Protocol.Status, _nextStatus++, body));
     }
 

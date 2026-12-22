@@ -45,6 +45,8 @@ public sealed class SpeakerServer : IDisposable
     public event Action? PairingCodeChanged;
     /// <summary>Loudness of each block sent, from 0 to 1.</summary>
     public event Action<float>? Level;
+    /// <summary>Someone used the volume buttons on the phone.</summary>
+    public event Action<int>? VolumeChanged;
 
     public SpeakerServer(ServerOptions options, IAudioSource source, IEnumerable<PairedPhone> phones)
     {
@@ -81,6 +83,19 @@ public sealed class SpeakerServer : IDisposable
     /// <summary>What the QR code says.</summary>
     public string PairingCode() => Protocol.PairingCode(_options.LaptopId, PairingSecret, Port,
         NetworkAddresses.Find().Take(4).Select(a => a.Address.GetAddressBytes()));
+
+    /// <summary>The phone's volume in percent. Null without a phone, or if its app is too old to say.</summary>
+    public int? Volume { get { lock (_gate) return _active?.Volume; } }
+
+    public void SetVolume(int percent)
+    {
+        lock (_gate)
+        {
+            if (_active?.Volume is null) return;
+            _active.AskForVolume(percent);
+            _active.SendStatus(_idle);
+        }
+    }
 
     public void Disconnect() => End(ByeReason.Quit);
 
@@ -298,12 +313,15 @@ public sealed class SpeakerServer : IDisposable
         uint id = BinaryPrimitives.ReadUInt32BigEndian(packet[1..]);
         PhoneSession? started = null;
         bool newPhone = false, ended = false;
+        int? volume = null;
 
         lock (_gate)
         {
             if (_active?.Id == id)
             {
+                int? before = _active.Volume;
                 byte type = _active.Receive(packet, from);
+                if (_active.Volume != before) volume = _active.Volume;
                 ended = type == Protocol.PhoneBye;
                 if (type == Protocol.Ping) _active.SendStatus(_idle);
             }
@@ -325,6 +343,7 @@ public sealed class SpeakerServer : IDisposable
         }
 
         if (ended) End(null);
+        else if (volume is { } percent) VolumeChanged?.Invoke(percent);
         if (started is null) return;
         if (newPhone)
         {

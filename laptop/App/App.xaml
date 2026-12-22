@@ -78,6 +78,50 @@
         </Setter.Value>
       </Setter>
     </Style>
+    <Style x:Key="TrackPart" TargetType="RepeatButton">
+      <Setter Property="Focusable" Value="False"/>
+      <Setter Property="IsTabStop" Value="False"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="RepeatButton">
+            <Border Background="Transparent">
+              <Border Height="6" CornerRadius="3" Background="{TemplateBinding Background}"/>
+            </Border>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style x:Key="Volume" TargetType="Slider">
+      <Setter Property="Maximum" Value="100"/>
+      <Setter Property="SmallChange" Value="7"/>
+      <Setter Property="LargeChange" Value="20"/>
+      <Setter Property="IsMoveToPointEnabled" Value="True"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Slider">
+            <Track x:Name="PART_Track" Height="24">
+              <Track.DecreaseRepeatButton>
+                <RepeatButton Style="{StaticResource TrackPart}" Command="Slider.DecreaseLarge" Background="{StaticResource PaperBrush}"/>
+              </Track.DecreaseRepeatButton>
+              <Track.IncreaseRepeatButton>
+                <RepeatButton Style="{StaticResource TrackPart}" Command="Slider.IncreaseLarge" Background="{StaticResource HoleBrush}"/>
+              </Track.IncreaseRepeatButton>
+              <Track.Thumb>
+                <Thumb>
+                  <Thumb.Template>
+                    <ControlTemplate TargetType="Thumb">
+                      <Ellipse Width="20" Height="20" Fill="{StaticResource PaperBrush}"/>
+                    </ControlTemplate>
+                  </Thumb.Template>
+                </Thumb>
+              </Track.Thumb>
+            </Track>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
     <Style x:Key="Switch" TargetType="CheckBox">
       <Setter Property="Foreground" Value="{StaticResource PaperBrush}"/>
       <Setter Property="FontSize" Value="15"/>

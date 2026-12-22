@@ -12,7 +12,13 @@ public partial class MainWindow : Window
 
     readonly Settings _settings;
     readonly SpeakerServer _server;
+    /// <summary>One press of a volume key, in percent. Phones usually have 15 steps.</summary>
+    const int VolumeStep = 7;
+
     readonly LaptopMute _mute;
+    readonly VolumeKeys _keys;
+    int _volumeBeforeMute;
+    bool _showingVolume;
     PairedPhone? _phone;
     string? _captureProblem;
     volatile float _level;
@@ -23,6 +29,9 @@ public partial class MainWindow : Window
         _settings = settings;
         _mute = new LaptopMute(settings);
         MuteSwitch.IsChecked = settings.MuteLaptop;
+        _keys = new VolumeKeys(this);
+        _keys.StepPressed += direction => ChangeVolume(volume => volume + direction * VolumeStep);
+        _keys.MutePressed += () => ChangeVolume(ToggleMute);
         Grille.Level = () => _level;
 
         var source = new LoopbackSource();
@@ -30,6 +39,7 @@ public partial class MainWindow : Window
         _server = new SpeakerServer(new ServerOptions(settings.LaptopId, Environment.MachineName), source, settings.Phones);
         _server.Level += level => _level = level;
         _server.PhoneChanged += phone => OnUi(() => { _phone = phone; Refresh(); });
+        _server.VolumeChanged += _ => OnUi(ShowVolume);
         _server.PairingCodeChanged += () => OnUi(Refresh);
         _server.PhonesChanged += phones => OnUi(() => { settings.Phones = phones; settings.Save(); Refresh(); });
         // The code contains this laptop's addresses, which change with the network.
@@ -50,6 +60,7 @@ public partial class MainWindow : Window
         Grille.Visibility = PlayingPanel.Visibility = playing ? Visibility.Visible : Visibility.Collapsed;
         PhoneName.Text = _phone?.Name ?? "";
         _mute.Set(playing && _settings.MuteLaptop);
+        ShowVolume();
 
         IReadOnlyList<PairedPhone> phones = _server.Phones();
         PhonesPanel.Visibility = phones.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -64,6 +75,41 @@ public partial class MainWindow : Window
             (offline && !playing ? "This laptop is not on a network. Join the same Wi-Fi as the phone, or the phone\u2019s hotspot." : "");
         Problem.Visibility = Problem.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         if (!playing) Code.Text = _server.PairingCode();
+    }
+
+    void ShowVolume()
+    {
+        int? volume = _server.Volume;
+        bool keys = volume is not null && _settings.MuteLaptop;
+        _keys.Set(keys);
+        VolumeRow.Visibility = volume is null ? Visibility.Collapsed : Visibility.Visible;
+        VolumeHint.Text = volume is null ? "Set the volume on the phone. To set it here, update the phone app."
+            : keys ? "The volume keys on this laptop now control the phone." : "";
+        VolumeHint.Visibility = VolumeHint.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (volume is null) return;
+        _showingVolume = true;
+        VolumeSlider.Value = volume.Value;
+        _showingVolume = false;
+        VolumeText.Text = $"{volume} %";
+    }
+
+    void ChangeVolume(Func<int, int> change)
+    {
+        if (_server.Volume is not { } now) return;
+        _server.SetVolume(Math.Clamp(change(now), 0, 100));
+        ShowVolume();
+    }
+
+    int ToggleMute(int volume)
+    {
+        if (volume == 0) return _volumeBeforeMute > 0 ? _volumeBeforeMute : 30;
+        _volumeBeforeMute = volume;
+        return 0;
+    }
+
+    void OnVolumeSlider(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (!_showingVolume) ChangeVolume(_ => (int)Math.Round(e.NewValue));
     }
 
     void OnDisconnect(object sender, RoutedEventArgs e) => _server.Disconnect();
@@ -81,6 +127,7 @@ public partial class MainWindow : Window
     {
         base.OnClosing(e);
         NetworkChange.NetworkAddressChanged -= OnNetworkChanged;
+        _keys.Set(false);
         _server.Dispose();
         _mute.Dispose();
     }

@@ -23,6 +23,12 @@ interface SpeakerListener {
     fun onStopped(reason: StopReason)
 }
 
+/** The phone's media volume, in percent. */
+interface PhoneVolume {
+    fun get(): Int
+    fun set(percent: Int)
+}
+
 /** Finds a paired laptop, connects, and keeps [playout] supplied until told to stop. */
 class SpeakerClient(
     private val laptop: Laptop,
@@ -30,6 +36,7 @@ class SpeakerClient(
     private val phoneName: String,
     private val playout: Playout,
     private val listener: SpeakerListener,
+    private val volume: PhoneVolume,
     /** Opens a socket that can reach the given addresses. Android may need to pick the right network. */
     private val openSocket: (List<InetAddress>) -> DatagramSocket = Companion::openLocalSocket,
     private val giveUpAfterMs: Long = 60_000,
@@ -160,6 +167,8 @@ class SpeakerClient(
         private var resends = 0L
         private var byes = 0L
         private var lastStatus = -1L
+        /** The last volume request from the laptop that was followed. 0 means none yet. */
+        private var volumeRequest = 0
 
         /** Returns why the laptop ended the session, or null if the connection was lost or [stop] was called. */
         fun play(): StopReason? {
@@ -171,7 +180,8 @@ class SpeakerClient(
                 val time = now()
                 if (time >= nextPing) {
                     nextPing = time + 500
-                    val body = ByteBuffer.allocate(10).putLong(time).putShort(playout.bufferedMs.coerceIn(0, 65535).toShort())
+                    val body = ByteBuffer.allocate(12).putLong(time).putShort(playout.bufferedMs.coerceIn(0, 65535).toShort())
+                        .put(volume.get().toByte()).put(volumeRequest.toByte())
                     send(socket, outgoing.seal(Protocol.PING, pings++, body.array()), address)
                 }
                 val lost = playout.missing(time)
@@ -209,6 +219,13 @@ class SpeakerClient(
             playout.status(body.long, body.get().toInt() == 1)
             val pingTime = body.long
             if (pingTime != 0L) roundTripMs = (now() - pingTime).toInt()
+            if (body.remaining() < 2) return // an older laptop app
+            val request = body.get().toInt() and 0xff
+            val percent = body.get().toInt() and 0xff
+            if (request != 0 && request != volumeRequest) {
+                volume.set(percent.coerceAtMost(100))
+                volumeRequest = request
+            }
         }
 
         private fun requestAgain(lost: List<Long>) {

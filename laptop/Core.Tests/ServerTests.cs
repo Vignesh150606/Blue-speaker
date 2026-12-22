@@ -64,9 +64,10 @@ public sealed class ServerTests : IDisposable
             _out = new(session, Protocol.Derive(_secret, salt, "phone to laptop"));
         }
 
-        public byte[] Ping(bool send = true)
+        /// <param name="volume">Percent, and the last request followed. Older phone apps send neither.</param>
+        public byte[] Ping(bool send = true, byte[]? volume = null)
         {
-            byte[] packet = _out!.Seal(Protocol.Ping, _pings++, new byte[10]);
+            byte[] packet = _out!.Seal(Protocol.Ping, _pings++, [.. new byte[10], .. volume ?? []]);
             if (send) Send(packet);
             return packet;
         }
@@ -255,5 +256,39 @@ public sealed class ServerTests : IDisposable
         // 122 characters is the most that fits in a 37 by 37 code.
         Assert.Matches("^BSPK1:[0-9A-Z $%*+./:-]+$", _server.PairingCode());
         Assert.InRange(_server.PairingCode().Length, 80, 122);
+    }
+
+    [Fact]
+    public void LaptopAndPhoneButtonsBothSetTheVolume()
+    {
+        using FakePhone phone = Connected();
+        var heard = new System.Collections.Concurrent.BlockingCollection<int>();
+        _server.VolumeChanged += heard.Add;
+
+        phone.Ping(volume: [47, 0]);
+        Assert.True(heard.TryTake(out int volume, 1500));
+        Assert.Equal(47, volume);
+        phone.Wait(Protocol.Status);
+
+        _server.SetVolume(80);
+        Assert.Equal([1, 80], phone.Wait(Protocol.Status)!.Value.Body[17..]);
+
+        phone.Ping(volume: [47, 0]); // sent before the request arrived
+        Assert.Equal([1, 80], phone.Wait(Protocol.Status)!.Value.Body[17..]);
+        Assert.Equal(80, _server.Volume);
+
+        phone.Ping(volume: [27, 1]); // followed it, then someone pressed the phone's buttons
+        Assert.True(heard.TryTake(out volume, 1500));
+        Assert.Equal(27, volume);
+    }
+
+    [Fact]
+    public void OlderPhoneAppHasNoVolume()
+    {
+        using FakePhone phone = Connected();
+        Assert.Null(_server.Volume);
+        _server.SetVolume(50);
+        phone.Ping();
+        Assert.Equal([0, 0], phone.Wait(Protocol.Status)!.Value.Body[17..]);
     }
 }
