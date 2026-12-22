@@ -4,7 +4,9 @@ Use your Android phone as a speaker for your Windows laptop, over Wi-Fi or the p
 hotspot. Encrypted, free, and without an account.
 
 **Status:** early, but working. Version 0.1.0 has played on a real phone (OnePlus Nord CE4).
-What came after it has been tested with simulated phones only.
+Version 0.3.0 has been tested with simulated phones, which run the same receiving and timing
+code. Its Android parts, such as the lock screen buttons, the extra loudness and connecting by
+itself, have not been tried on a real phone yet.
 
 ## What it can do
 

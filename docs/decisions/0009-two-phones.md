@@ -45,6 +45,8 @@ their sound chips differed by 120 parts in a million, one had 90 ms more delay, 
 
 ## Consequences
 
+- After 10 s of silence a phone lets its sound chip sleep. It then needs a moment to learn its
+  own delay again, so the first instant of sound may stutter on two phones.
 - **Some phones report their delay wrongly.** The Sound settings have a Timing slider for that.
 - The delay grows to what the slower phone needs, so two phones suit music better than video.
 - Both phones need version 0.3.0 or newer.
