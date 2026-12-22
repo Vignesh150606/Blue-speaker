@@ -3,8 +3,17 @@
 Use your Android phone as a speaker for your Windows laptop, over Wi-Fi or the phone's
 hotspot. Encrypted, free, and without an account.
 
-**Status:** early, but working: it has played on a real phone (OnePlus Nord CE4). Delay and long
-sessions still have to be measured.
+**Status:** early, but working. Version 0.1.0 has played on a real phone (OnePlus Nord CE4).
+What came after it has been tested with simulated phones only.
+
+## What it can do
+
+- Play everything the laptop plays, or only one app.
+- Set the phone's volume from the laptop, up to about twice as loud as its own maximum.
+- Play, pause and skip from the phone, its lock screen or its headset.
+- Adjust bass and treble.
+- Start with Windows, and connect when you open the phone app.
+- Use two phones as left and right speakers.
 
 ## How it works
 
@@ -78,5 +87,7 @@ Why it is built this way, and what was rejected:
 5. [Pair with a QR code, encrypt everything](docs/decisions/0005-pairing-and-encryption.md)
 6. [How the two apps look and behave](docs/decisions/0006-the-apps.md)
 7. [A static page on Vercel, downloads on GitHub](docs/decisions/0007-website-and-downloads.md)
+8. [Control, extra loudness, one app, and connecting by itself](docs/decisions/0008-control-and-sound.md)
+9. [Two phones, left and right](docs/decisions/0009-two-phones.md)
 
 The packets are described in [docs/protocol.md](docs/protocol.md).

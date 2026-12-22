@@ -74,7 +74,8 @@ and the counter. Each type counts separately, so a nonce is never used twice.
 
 - AUDIO counters have no gaps, so a missing counter always means a lost packet.
 - A resent packet is the original bytes again, so the nonce rule still holds.
-- PING goes out every 500 ms, and each one is answered with a STATUS. After 5 s without one, the laptop ends the session.
+- PING goes out every 500 ms. It goes out more often just after connecting, while a button
+  press waits, and while two phones play. Each one is answered with a STATUS. After 5 s without one, the laptop ends the session.
 - STATUS also goes out at once when sound stops, so the phone knows nothing was lost.
 - The fields from the volume on were added after version 0.1.0. Both sides accept packets
   without them, and hide what the other side cannot do.

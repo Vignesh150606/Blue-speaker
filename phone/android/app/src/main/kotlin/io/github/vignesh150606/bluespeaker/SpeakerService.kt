@@ -125,7 +125,7 @@ class SpeakerService : Service() {
                 // Save only now, so a code that never worked leaves nothing behind.
                 val found = listOf(address.address.hostAddress!!)
                 store.save(Laptop(laptop.id, laptop.secret, laptopName, (found + laptop.addresses).distinct().take(5), address.port))
-                if (Speaker.state.phase == Phase.WAITING) wakeUp()
+                if (Speaker.state.phase == Phase.WAITING) wakeUp(byItself = true)
                 show("Playing sound from $laptopName")
                 Speaker.update { it.copy(phase = Phase.CONNECTED, laptop = laptopName, problem = null) }
             }
@@ -155,8 +155,12 @@ class SpeakerService : Service() {
         }
     }
 
-    /** Gets ready to play, whatever the screen does. */
-    private fun wakeUp() {
+    /**
+     * Gets ready to play, whatever the screen does. Someone who asked for it wants it now, but
+     * connecting [byItself] must not interrupt music from another app. Then the person resumes.
+     */
+    private fun wakeUp(byItself: Boolean = false) {
+        val busy = byItself && audio.isMusicActive
         if (!wakeLock.isHeld) {
             wakeLock.acquire()
             wifiLocks.forEach { it.acquire() }
@@ -164,7 +168,7 @@ class SpeakerService : Service() {
         }
         if (Speaker.output == null) Speaker.output = AudioOutput(this, Speaker.playout)
         session.isActive = true
-        resume()
+        if (busy) hold(true) else resume()
     }
 
     /** Lets go of everything that uses battery or keeps other apps from playing. */
