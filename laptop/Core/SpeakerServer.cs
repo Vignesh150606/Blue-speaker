@@ -47,6 +47,8 @@ public sealed class SpeakerServer : IDisposable
     public event Action<float>? Level;
     /// <summary>Someone used the volume buttons on the phone.</summary>
     public event Action<int>? VolumeChanged;
+    /// <summary>Someone pressed play, next or previous on the phone.</summary>
+    public event Action<MediaButton>? ButtonPressed;
 
     public SpeakerServer(ServerOptions options, IAudioSource source, IEnumerable<PairedPhone> phones)
     {
@@ -314,6 +316,7 @@ public sealed class SpeakerServer : IDisposable
         PhoneSession? started = null;
         bool newPhone = false, ended = false;
         int? volume = null;
+        MediaButton? button = null;
 
         lock (_gate)
         {
@@ -322,6 +325,7 @@ public sealed class SpeakerServer : IDisposable
                 int? before = _active.Volume;
                 byte type = _active.Receive(packet, from);
                 if (_active.Volume != before) volume = _active.Volume;
+                button = _active.TakePress();
                 ended = type == Protocol.PhoneBye;
                 if (type == Protocol.Ping) _active.SendStatus(_idle);
             }
@@ -342,6 +346,7 @@ public sealed class SpeakerServer : IDisposable
             }
         }
 
+        if (button is { } pressed) ButtonPressed?.Invoke(pressed);
         if (ended) End(null);
         else if (volume is { } percent) VolumeChanged?.Invoke(percent);
         if (started is null) return;

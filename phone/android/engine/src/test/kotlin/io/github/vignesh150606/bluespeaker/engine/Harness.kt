@@ -29,6 +29,7 @@ fun main(args: Array<String>) {
         fun say(text: String) = println("[%.2f s] %s".format((System.nanoTime() - begin) / 1e9, text))
         override fun onSearching(again: Boolean) = say("searching again=$again")
         override fun onConnected(laptopName: String, address: InetSocketAddress) = say("connected to $laptopName at $address")
+        override fun onButtonsWork(work: Boolean) = say("buttons work: $work")
         override fun onStopped(reason: StopReason) = say("stopped: $reason")
     }
     val volume = object : PhoneVolume {
@@ -49,6 +50,7 @@ fun main(args: Array<String>) {
     val begin = System.nanoTime()
     println("start " + System.currentTimeMillis())
     for (step in 0 until seconds * 200) {
+        if (step == 500) MediaButton.entries.forEach { repeat(2) { _ -> client.press(it) } }
         if (step == seconds * 150) { volume.percent = 20; listener.say("phone buttons: volume 20") }
         val due = begin + (step * 5_000_000L / (1 + ppm / 1e6)).toLong()
         while (true) {

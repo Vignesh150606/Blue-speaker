@@ -271,10 +271,10 @@ public sealed class ServerTests : IDisposable
         phone.Wait(Protocol.Status);
 
         _server.SetVolume(80);
-        Assert.Equal([1, 80], phone.Wait(Protocol.Status)!.Value.Body[17..]);
+        Assert.Equal([1, 80], phone.Wait(Protocol.Status)!.Value.Body[17..19]);
 
         phone.Ping(volume: [47, 0]); // sent before the request arrived
-        Assert.Equal([1, 80], phone.Wait(Protocol.Status)!.Value.Body[17..]);
+        Assert.Equal([1, 80], phone.Wait(Protocol.Status)!.Value.Body[17..19]);
         Assert.Equal(80, _server.Volume);
 
         phone.Ping(volume: [27, 1]); // followed it, then someone pressed the phone's buttons
@@ -289,6 +289,21 @@ public sealed class ServerTests : IDisposable
         Assert.Null(_server.Volume);
         _server.SetVolume(50);
         phone.Ping();
-        Assert.Equal([0, 0], phone.Wait(Protocol.Status)!.Value.Body[17..]);
+        Assert.Equal([0, 0], phone.Wait(Protocol.Status)!.Value.Body[17..19]);
+    }
+
+    [Fact]
+    public void EveryButtonPressCountsOnce()
+    {
+        using FakePhone phone = Connected();
+        var pressed = new System.Collections.Concurrent.ConcurrentQueue<MediaButton>();
+        _server.ButtonPressed += pressed.Enqueue;
+
+        foreach (byte[] press in new byte[][] { [0, 0], [1, 2], [1, 2], [1, 2], [2, 2], [3, 1], [4, 99] })
+        {
+            phone.Ping(volume: [50, 0, .. press]);
+            Assert.Equal(press[0], phone.Wait(Protocol.Status)!.Value.Body[19]);
+        }
+        Assert.Equal([MediaButton.Next, MediaButton.Next, MediaButton.PlayPause], pressed);
     }
 }

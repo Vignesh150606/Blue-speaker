@@ -38,6 +38,8 @@ class FakeSpeaker implements Speaker {
   @override
   Future<void> disconnect() async => calls.add('disconnect');
   @override
+  Future<void> press(MediaButton button) async => calls.add('press ${button.name}');
+  @override
   Future<void> resume() async => calls.add('resume');
   @override
   Future<void> setMode(Mode mode) async => calls.add('mode ${mode.name}');
@@ -49,7 +51,7 @@ class FakeSpeaker implements Speaker {
 }
 
 const asus = (id: 'a', name: 'VIGNESH');
-const connected = SpeakerState(phase: Phase.connected, laptop: 'VIGNESH');
+const connected = SpeakerState(phase: Phase.connected, laptop: 'VIGNESH', buttonsWork: true);
 
 /// Set SCREENSHOTS to a folder to save what each test shows.
 Future<void> shoot(WidgetTester tester, String name) async {
@@ -86,6 +88,11 @@ void main() {
       }
       await loader.load();
     }
+    // Only for the screenshots: without it, every icon is drawn as a square.
+    final icons = File('${Platform.environment['FLUTTER_ROOT']}/bin/cache/artifacts/material_fonts/MaterialIcons-Regular.otf');
+    if (icons.existsSync()) {
+      await (FontLoader('MaterialIcons')..addFont(icons.readAsBytes().then((bytes) => ByteData.sublistView(bytes)))).load();
+    }
   });
 
   testWidgets('first start explains what to do', (tester) async {
@@ -119,7 +126,7 @@ void main() {
     final speaker = FakeSpeaker(saved: [asus], first: connected);
     await show(tester, speaker);
     for (var i = 0; i < 40; i++) {
-      speaker.meterEvents.add((level: 0.16 + 0.15 * sin(i / 2.2), delayMs: 112, interruptions: 0));
+      speaker.meterEvents.add((level: 0.16 + 0.15 * sin(i / 2.2), delayMs: 112, interruptions: 0, sounding: true));
       await tester.pump(const Duration(milliseconds: 34));
     }
     expect(find.text('About 112 ms behind the laptop'), findsOneWidget);
@@ -163,6 +170,20 @@ void main() {
     }
   });
 
+  testWidgets('the buttons control the laptop', (tester) async {
+    final speaker = FakeSpeaker(first: connected);
+    await show(tester, speaker);
+    for (final name in ['Previous', 'Play or pause', 'Next']) {
+      await tester.tap(find.byTooltip(name));
+    }
+    expect(speaker.calls, ['press previous', 'press playPause', 'press next']);
+  });
+
+  testWidgets('an older laptop app gets no buttons', (tester) async {
+    await show(tester, FakeSpeaker(first: const SpeakerState(phase: Phase.connected, laptop: 'VIGNESH')));
+    expect(find.byTooltip('Next'), findsNothing);
+  });
+
   testWidgets('sideways fits', (tester) async {
     await show(tester, FakeSpeaker(saved: [asus], first: connected), size: const Size(780, 360));
     expect(tester.takeException(), isNull);
@@ -177,7 +198,7 @@ void main() {
       MockStreamHandler.inline(
         onListen: (_, events) {
           for (final name in ['LAPTOP_QUIT', 'ANOTHER_PHONE', 'REMOVED', 'UNKNOWN_KEY', 'LAPTOP_IS_NEWER', 'LAPTOP_IS_OLDER', 'NOT_FOUND']) {
-            events.success({'phase': 'OFF', 'laptop': 'X', 'held': false, 'problem': name});
+            events.success({'phase': 'OFF', 'laptop': 'X', 'held': false, 'problem': name, 'buttonsWork': false});
           }
           events.endOfStream();
         },

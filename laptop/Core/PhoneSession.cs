@@ -21,6 +21,8 @@ sealed class PhoneSession : IDisposable
     long _lastPhoneClock;
     /// <summary>Numbers each volume the laptop asks for. 0 means it has not asked yet.</summary>
     byte _volumeRequest, _wantedVolume;
+    byte _lastPress;
+    MediaButton? _pressed;
 
     public PairedPhone Phone { get; }
     public uint Id { get; }
@@ -63,6 +65,12 @@ sealed class PhoneSession : IDisposable
                 Active = true;
                 // Until the phone has followed the latest request, what it reports is out of date.
                 if (body.Length >= 12 && body[11] == _volumeRequest) Volume = Math.Min(body[10], (byte)100);
+                if (body.Length >= 14 && body[12] != 0 && body[12] != _lastPress)
+                {
+                    // Repeated until the phone hears it was done, so do each number once.
+                    _lastPress = body[12];
+                    if (Enum.IsDefined((MediaButton)body[13])) _pressed = (MediaButton)body[13];
+                }
                 break;
             case Protocol.Resend when Active && IsNew(ref _lastResend, counter):
                 ResendAudio(body);
@@ -77,6 +85,14 @@ sealed class PhoneSession : IDisposable
         Address = from;
         LastHeard = Environment.TickCount64;
         return type;
+    }
+
+    /// <summary>The button pressed on the phone since the last call, if any.</summary>
+    public MediaButton? TakePress()
+    {
+        MediaButton? pressed = _pressed;
+        _pressed = null;
+        return pressed;
     }
 
     static bool IsNew(ref ulong? last, ulong counter)
@@ -119,12 +135,13 @@ sealed class PhoneSession : IDisposable
 
     public void SendStatus(bool idle)
     {
-        Span<byte> body = stackalloc byte[19];
+        Span<byte> body = stackalloc byte[20];
         BinaryPrimitives.WriteUInt64BigEndian(body, _nextAudio);
         body[8] = idle ? (byte)1 : (byte)0;
         BinaryPrimitives.WriteInt64BigEndian(body[9..], _lastPhoneClock);
         body[17] = _volumeRequest;
         body[18] = _wantedVolume;
+        body[19] = _lastPress;
         Send(_toPhone.Seal(Protocol.Status, _nextStatus++, body));
     }
 
@@ -152,5 +169,8 @@ sealed class PhoneSession : IDisposable
         _fromPhone.Dispose();
     }
 }
+
+/// <summary>Buttons on the phone that control what the laptop plays.</summary>
+public enum MediaButton : byte { PlayPause = 1, Next = 2, Previous = 3 }
 
 public enum ByeReason : byte { Quit = 1, AnotherPhone = 2, Removed = 3 }

@@ -9,6 +9,7 @@ import java.net.SocketTimeoutException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.security.SecureRandom
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
 
 /** A laptop this phone has paired with. */
@@ -16,11 +17,16 @@ class Laptop(val id: ByteArray, val secret: ByteArray, val name: String, val add
 
 enum class StopReason { LAPTOP_QUIT, ANOTHER_PHONE, REMOVED, UNKNOWN_KEY, LAPTOP_IS_NEWER, LAPTOP_IS_OLDER, NOT_FOUND }
 
+/** Buttons that control what the laptop plays. */
+enum class MediaButton(val code: Int) { PLAY_PAUSE(1), NEXT(2), PREVIOUS(3) }
+
 interface SpeakerListener {
     /** Looking for the laptop. [again] is true if it was connected a moment ago. */
     fun onSearching(again: Boolean)
     fun onConnected(laptopName: String, address: InetSocketAddress)
     fun onStopped(reason: StopReason)
+    /** Whether the laptop app is new enough to follow [SpeakerClient.press]. */
+    fun onButtonsWork(work: Boolean)
 }
 
 /** The phone's media volume, in percent. */
@@ -53,6 +59,13 @@ class SpeakerClient(
     @Volatile private var stopped = false
     @Volatile var roundTripMs = -1; private set
 
+    private val presses = ConcurrentLinkedQueue<MediaButton>()
+
+    /** Presses a button on the laptop. */
+    fun press(button: MediaButton) {
+        if (presses.size < 5) presses += button
+    }
+
     fun stop() {
         stopped = true
     }
@@ -76,6 +89,7 @@ class SpeakerClient(
             val session = connect() ?: return
             again = true
             listener.onConnected(session.laptopName, session.address)
+            listener.onButtonsWork(false)
             try {
                 val reason = session.play()
                 if (reason != null) {
@@ -169,6 +183,10 @@ class SpeakerClient(
         private var lastStatus = -1L
         /** The last volume request from the laptop that was followed. 0 means none yet. */
         private var volumeRequest = 0
+        private var pressNumber = 0
+        /** The press the laptop has not confirmed yet. */
+        private var pressed: MediaButton? = null
+        private var buttonsWork = false
 
         /** Returns why the laptop ended the session, or null if the connection was lost or [stop] was called. */
         fun play(): StopReason? {
@@ -176,12 +194,20 @@ class SpeakerClient(
             socket.soTimeout = 10
             var lastHeard = now()
             var nextPing = 0L
+            presses.clear()
             while (!stopped) {
                 val time = now()
+                if (pressed == null && buttonsWork) {
+                    pressed = presses.poll()?.also {
+                        pressNumber = pressNumber % 255 + 1
+                        nextPing = 0
+                    }
+                }
                 if (time >= nextPing) {
-                    nextPing = time + 500
-                    val body = ByteBuffer.allocate(12).putLong(time).putShort(playout.bufferedMs.coerceIn(0, 65535).toShort())
+                    nextPing = time + if (pressed == null) 500 else 100
+                    val body = ByteBuffer.allocate(14).putLong(time).putShort(playout.bufferedMs.coerceIn(0, 65535).toShort())
                         .put(volume.get().toByte()).put(volumeRequest.toByte())
+                        .put(pressNumber.toByte()).put((pressed?.code ?: 0).toByte())
                     send(socket, outgoing.seal(Protocol.PING, pings++, body.array()), address)
                 }
                 val lost = playout.missing(time)
@@ -225,6 +251,12 @@ class SpeakerClient(
             if (request != 0 && request != volumeRequest) {
                 volume.set(percent.coerceAtMost(100))
                 volumeRequest = request
+            }
+            if (body.remaining() < 1) return
+            if (body.get().toInt() and 0xff == pressNumber) pressed = null
+            if (!buttonsWork) {
+                buttonsWork = true
+                listener.onButtonsWork(true)
             }
         }
 

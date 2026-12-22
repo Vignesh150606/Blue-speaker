@@ -10,16 +10,23 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
+import android.graphics.drawable.Icon
 import android.media.AudioFocusRequest
 import android.media.AudioManager
+import android.media.MediaMetadata
+import android.media.session.MediaSession
+import android.media.session.PlaybackState
 import android.net.wifi.WifiManager
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
 import io.github.vignesh150606.bluespeaker.Speaker.Phase
 import io.github.vignesh150606.bluespeaker.engine.Laptop
+import io.github.vignesh150606.bluespeaker.engine.MediaButton
 import io.github.vignesh150606.bluespeaker.engine.PhoneVolume
 import io.github.vignesh150606.bluespeaker.engine.SpeakerClient
 import io.github.vignesh150606.bluespeaker.engine.SpeakerListener
@@ -43,6 +50,9 @@ class SpeakerService : Service() {
     private val wifiLocks = mutableListOf<WifiManager.WifiLock>()
     private lateinit var multicastLock: WifiManager.MulticastLock
     private var client: SpeakerClient? = null
+    private lateinit var session: MediaSession
+    private val main = Handler(Looper.getMainLooper())
+    private var shown = ""
 
     private val headphonesUnplugged = object : BroadcastReceiver() {
         // Don't suddenly play out loud what was private a moment ago.
@@ -74,12 +84,25 @@ class SpeakerService : Service() {
 
         getSystemService(NotificationManager::class.java)
             .createNotificationChannel(NotificationChannel(CHANNEL, "Playing", NotificationManager.IMPORTANCE_LOW))
+        session = MediaSession(this, "Blue Speaker").apply {
+            setCallback(object : MediaSession.Callback() {
+                override fun onPlay() = press(MediaButton.PLAY_PAUSE)
+                override fun onPause() = press(MediaButton.PLAY_PAUSE)
+                override fun onSkipToNext() = press(MediaButton.NEXT)
+                override fun onSkipToPrevious() = press(MediaButton.PREVIOUS)
+                override fun onStop() = stopSelf()
+                override fun onCustomAction(action: String, extras: Bundle?) = stopSelf()
+            })
+            isActive = true
+        }
+        main.post(watchSound)
         registerReceiver(headphonesUnplugged, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY))
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_CONNECT -> connect()
+            in MediaButton.entries.map { it.name } -> if (client != null) press(MediaButton.valueOf(intent!!.action!!)) else stopSelf()
             ACTION_RESUME -> if (client != null) resume() else stopSelf()
             else -> stopSelf()
         }
@@ -118,6 +141,8 @@ class SpeakerService : Service() {
                 Speaker.update { it.copy(phase = Phase.CONNECTED, laptop = laptopName, problem = null) }
             }
 
+            override fun onButtonsWork(work: Boolean) = ifCurrent { Speaker.update { it.copy(buttonsWork = work) } }
+
             override fun onStopped(reason: StopReason) = ifCurrent {
                 if (reason == StopReason.REMOVED || reason == StopReason.UNKNOWN_KEY) store.remove(LaptopStore.encode(laptop.id))
                 Speaker.update { it.copy(phase = Phase.OFF, problem = reason.name) }
@@ -134,7 +159,7 @@ class SpeakerService : Service() {
     }
 
     private fun post(action: () -> Unit) {
-        Handler(mainLooper).post(action)
+        main.post(action)
     }
 
     /** Goes quiet, or starts again. Sound keeps arriving, so it resumes at the right place. */
@@ -148,26 +173,68 @@ class SpeakerService : Service() {
     }
 
     private fun show(text: String) {
+        shown = text
+        // Android 13 and later draw the buttons from this. Earlier ones use the notification's own.
+        val playing = Speaker.sounding && !Speaker.state.held
+        val state = PlaybackState.Builder()
+            .setState(if (playing) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED, PlaybackState.PLAYBACK_POSITION_UNKNOWN, 1f)
+            .addCustomAction(ACTION_STOP, "Disconnect", R.drawable.ic_disconnect)
+        val buttons = Speaker.state.buttonsWork
+        if (buttons) state.setActions(
+            PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE or
+                PlaybackState.ACTION_SKIP_TO_NEXT or PlaybackState.ACTION_SKIP_TO_PREVIOUS,
+        )
+        session.setPlaybackState(state.build())
+        session.setMetadata(MediaMetadata.Builder().putString(MediaMetadata.METADATA_KEY_TITLE, text).build())
+
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
-        val stop = PendingIntent.getService(this, 1, Intent(this, SpeakerService::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE)
         val notification = Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle("Blue Speaker")
             .setContentText(text)
             .setContentIntent(open)
             .setOngoing(true)
-            .addAction(Notification.Action.Builder(null, "Disconnect", stop).build())
-            .build()
-        if (Build.VERSION.SDK_INT >= 29) {
-            startForeground(1, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
-        } else {
-            startForeground(1, notification)
+        if (buttons) {
+            notification.addAction(action(R.drawable.ic_previous, "Previous", MediaButton.PREVIOUS.name))
+            notification.addAction(action(if (playing) R.drawable.ic_pause else R.drawable.ic_play, "Play or pause", MediaButton.PLAY_PAUSE.name))
+            notification.addAction(action(R.drawable.ic_next, "Next", MediaButton.NEXT.name))
         }
+        notification.addAction(action(R.drawable.ic_disconnect, "Disconnect", ACTION_STOP))
+        val style = Notification.MediaStyle().setMediaSession(session.sessionToken)
+        notification.setStyle(if (buttons) style.setShowActionsInCompactView(0, 1, 2) else style.setShowActionsInCompactView(0))
+        if (Build.VERSION.SDK_INT >= 29) {
+            startForeground(1, notification.build(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+        } else {
+            startForeground(1, notification.build())
+        }
+    }
+
+    private fun action(icon: Int, name: String, action: String): Notification.Action {
+        val intent = PendingIntent.getService(this, 1, Intent(this, SpeakerService::class.java).setAction(action), PendingIntent.FLAG_IMMUTABLE)
+        return Notification.Action.Builder(Icon.createWithResource(this, icon), name, intent).build()
+    }
+
+    /** Keeps the play button on the lock screen in step with the sound. */
+    private val watchSound = object : Runnable {
+        private var last = ""
+        override fun run() {
+            val now = "${Speaker.sounding} ${Speaker.state.held} ${Speaker.state.buttonsWork}"
+            if (now != last && client != null) show(shown)
+            last = now
+            main.postDelayed(this, 500)
+        }
+    }
+
+    private fun press(button: MediaButton) {
+        // While the phone is quiet, play means: let me hear it again.
+        if (button == MediaButton.PLAY_PAUSE && Speaker.state.held) resume() else client?.press(button)
     }
 
     override fun onDestroy() {
         client?.stop()
         client = null
+        main.removeCallbacks(watchSound)
+        session.release()
         Speaker.output?.stop()
         Speaker.output = null
         audio.abandonAudioFocusRequest(focus)
@@ -197,6 +264,11 @@ class SpeakerService : Service() {
 
         fun resume(context: Context) {
             context.startService(Intent(context, SpeakerService::class.java).setAction(ACTION_RESUME))
+        }
+
+        fun press(context: Context, button: String) {
+            if (Speaker.state.phase != Phase.CONNECTED) return
+            context.startService(Intent(context, SpeakerService::class.java).setAction(MediaButton.valueOf(button).name))
         }
 
         fun disconnect(context: Context) {

@@ -66,9 +66,9 @@ and the counter. Each type counts separately, so a nonce is never used twice.
 | Type | Name | From | Encrypted contents |
 |---|---|---|---|
 | 0x10 | AUDIO | laptop | 240 frames of 48 kHz 16-bit stereo, or nothing for silence |
-| 0x11 | STATUS | laptop | next audio counter (8), idle flag (1), time from the last PING (8), volume request number (1), wanted volume in percent (1) |
+| 0x11 | STATUS | laptop | next audio counter (8), idle flag (1), time from the last PING (8), volume request number (1), wanted volume in percent (1), last button press done (1), part (1): 0 both sides, 1 left, 2 right, time since the last PING came in, in µs (4), laptop's clock in µs (8), when packet 0 is due to be heard, by that clock (8) |
 | 0x12 | BYE | laptop | reason (1): 1 quit, 2 another phone took over, 3 removed |
-| 0x20 | PING | phone | phone's clock (8), buffered ms (2), volume in percent (1), last volume request followed (1) |
+| 0x20 | PING | phone | phone's clock (8), buffered ms (2), volume in percent (1), last volume request followed (1), button press number (1), button (1): 1 play or pause, 2 next, 3 previous, delay this phone needs in ms (2) |
 | 0x21 | RESEND | phone | up to 32 of: first audio counter (8), count (1) |
 | 0x22 | BYE | phone | nothing |
 
@@ -76,7 +76,13 @@ and the counter. Each type counts separately, so a nonce is never used twice.
 - A resent packet is the original bytes again, so the nonce rule still holds.
 - PING goes out every 500 ms, and each one is answered with a STATUS. After 5 s without one, the laptop ends the session.
 - STATUS also goes out at once when sound stops, so the phone knows nothing was lost.
-- The volume fields were added in app version 0.2.0. Both sides accept packets without them.
+- The fields from the volume on were added after version 0.1.0. Both sides accept packets
+  without them, and hide what the other side cannot do.
+- Volume goes to 200 %. Above 100 % the phone adds up to 10 dB of its own.
+- A button press is repeated in every PING until a STATUS says it was done. The laptop does
+  each number once. The next press waits for that, so none is lost or done twice.
+- The due time is 0 while one phone plays alone. With two, both aim for it, which is what
+  keeps them in step. See [decision 9](decisions/0009-two-phones.md).
 - The laptop repeats its last volume request in every STATUS. The phone follows each number
   once, so its own volume buttons keep working. Request number 0 means nothing was asked.
 - The phone treats 3 s without any packet as a lost connection and starts over.

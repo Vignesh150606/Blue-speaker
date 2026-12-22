@@ -16,6 +16,8 @@ object Speaker {
         val held: Boolean = false,
         /** Why it stopped, or null if the person stopped it. */
         val problem: String? = null,
+        /** Whether the laptop follows play, next and previous. */
+        val buttonsWork: Boolean = false,
     )
 
     private val main = Handler(Looper.getMainLooper())
@@ -24,6 +26,9 @@ object Speaker {
 
     /** Called on the main thread. */
     var onChange: ((State) -> Unit)? = null
+
+    /** The laptop has made sound in the last moment. The closest thing to knowing whether it plays. */
+    val sounding: Boolean get() = output?.sounding == true
 
     var state = State()
         private set

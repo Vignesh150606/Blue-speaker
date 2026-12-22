@@ -32,6 +32,7 @@ class MainActivity : FlutterActivity() {
                     result.success(laptop != null)
                 }
                 "disconnect" -> { SpeakerService.disconnect(this); result.success(null) }
+                "press" -> { SpeakerService.press(this, call.arguments as String); result.success(null) }
                 "resume" -> { SpeakerService.resume(this); result.success(null) }
                 "forget" -> { LaptopStore.get(this).remove(call.arguments as String); result.success(null) }
                 "mode" -> result.success(Speaker.playout.mode.name)
@@ -65,7 +66,7 @@ class MainActivity : FlutterActivity() {
                     override fun run() {
                         val output = Speaker.output
                         val delay = Speaker.playout.bufferedMs + (output?.latencyMs ?: 0) + LAPTOP_DELAY_MS
-                        events.success(listOf((output?.level ?: 0f).toDouble(), delay, Speaker.playout.interruptions))
+                        events.success(listOf((output?.level ?: 0f).toDouble(), delay, Speaker.playout.interruptions, Speaker.sounding))
                         main.postDelayed(this, 33)
                     }
                 }.also(main::post)
@@ -79,6 +80,7 @@ class MainActivity : FlutterActivity() {
 
     private fun describe(state: Speaker.State) = mapOf(
         "phase" to state.phase.name, "laptop" to state.laptop, "held" to state.held, "problem" to state.problem,
+        "buttonsWork" to state.buttonsWork,
     )
 
     private fun pair(text: String): String = when (val result = PairingCode.parse(text)) {

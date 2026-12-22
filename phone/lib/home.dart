@@ -28,6 +28,7 @@ class _HomeScreenState extends State<HomeScreen> {
   List<Laptop>? _laptops;
   double _level = 0;
   final _delayMs = ValueNotifier<int?>(null);
+  final _sounding = ValueNotifier(false);
   bool _visible = true;
 
   @override
@@ -56,6 +57,7 @@ class _HomeScreenState extends State<HomeScreen> {
     if (_visible && _state.phase == Phase.connected) {
       _meterReadings ??= widget.speaker.meter.listen((meter) {
         _level = meter.level;
+        _sounding.value = meter.sounding;
         // Rounded and smoothed, because a number that flickers cannot be read.
         final old = _delayMs.value;
         final smooth = old == null ? meter.delayMs : old + ((meter.delayMs - old) * 0.05).round();
@@ -80,6 +82,7 @@ class _HomeScreenState extends State<HomeScreen> {
     _states?.cancel();
     _meterReadings?.cancel();
     _delayMs.dispose();
+    _sounding.dispose();
     super.dispose();
   }
 
@@ -123,6 +126,8 @@ class _HomeScreenState extends State<HomeScreen> {
         state: _state,
         mode: _mode,
         delayMs: _delayMs,
+        sounding: _sounding,
+        onPress: widget.speaker.press,
         onMode: (mode) {
           setState(() => _mode = mode);
           widget.speaker.setMode(mode);
@@ -353,6 +358,8 @@ class _Playing extends StatelessWidget {
     required this.state,
     required this.mode,
     required this.delayMs,
+    required this.sounding,
+    required this.onPress,
     required this.onMode,
     required this.onResume,
     required this.onDisconnect,
@@ -361,6 +368,8 @@ class _Playing extends StatelessWidget {
   final SpeakerState state;
   final Mode mode;
   final ValueNotifier<int?> delayMs;
+  final ValueNotifier<bool> sounding;
+  final ValueChanged<MediaButton> onPress;
   final ValueChanged<Mode> onMode;
   final VoidCallback onResume;
   final VoidCallback onDisconnect;
@@ -393,12 +402,52 @@ class _Playing extends StatelessWidget {
       const SizedBox(height: 20),
       if (state.held)
         FilledButton(onPressed: onResume, child: const Text('Resume'))
-      else
+      else ...[
+        if (state.buttonsWork) ...[_Buttons(sounding: sounding, onPress: onPress), const SizedBox(height: 20)],
         _ModeSwitch(mode: mode, onMode: onMode),
+      ],
       const SizedBox(height: 10),
       Center(child: TextButton(onPressed: onDisconnect, child: const Text('Disconnect'))),
     ],
   );
+}
+
+/// Controls whatever the laptop is playing. The laptop cannot tell which of play and pause it
+/// will do, so the picture follows the sound.
+class _Buttons extends StatelessWidget {
+  const _Buttons({required this.sounding, required this.onPress});
+
+  final ValueNotifier<bool> sounding;
+  final ValueChanged<MediaButton> onPress;
+
+  @override
+  Widget build(BuildContext context) {
+    Widget button(IconData icon, String name, MediaButton button, {double size = 60, bool main = false}) => IconButton(
+      tooltip: name,
+      onPressed: () => onPress(button),
+      iconSize: size * 0.55,
+      style: IconButton.styleFrom(
+        fixedSize: Size.square(size),
+        backgroundColor: main ? Shade.paper : Shade.hole,
+        foregroundColor: main ? Shade.text : Shade.paper,
+      ),
+      icon: Icon(icon),
+    );
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        button(Icons.skip_previous_rounded, 'Previous', MediaButton.previous),
+        const SizedBox(width: 20),
+        ValueListenableBuilder(
+          valueListenable: sounding,
+          builder: (_, on, _) =>
+              button(on ? Icons.pause_rounded : Icons.play_arrow_rounded, 'Play or pause', MediaButton.playPause, size: 76, main: true),
+        ),
+        const SizedBox(width: 20),
+        button(Icons.skip_next_rounded, 'Next', MediaButton.next),
+      ],
+    );
+  }
 }
 
 /// Two choices that say what they are good for, instead of a buffer size in milliseconds.

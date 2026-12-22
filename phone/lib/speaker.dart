@@ -10,11 +10,15 @@ enum PairResult { ok, notOurs, newerVersion }
 
 typedef Laptop = ({String id, String name});
 
-/// Loudness from 0 to 1, delay behind the laptop, and how often the sound has stopped.
-typedef Meter = ({double level, int delayMs, int interruptions});
+/// Buttons that control what the laptop plays.
+enum MediaButton { playPause, next, previous }
+
+/// Loudness from 0 to 1, delay behind the laptop, how often the sound has stopped, and
+/// whether the laptop has made any sound just now.
+typedef Meter = ({double level, int delayMs, int interruptions, bool sounding});
 
 class SpeakerState {
-  const SpeakerState({this.phase = Phase.off, this.laptop = '', this.held = false, this.problem});
+  const SpeakerState({this.phase = Phase.off, this.laptop = '', this.held = false, this.problem, this.buttonsWork = false});
 
   final Phase phase;
   final String laptop;
@@ -22,6 +26,9 @@ class SpeakerState {
   /// Quiet because of a call, another app or unplugged headphones.
   final bool held;
   final Problem? problem;
+
+  /// Whether the laptop follows [MediaButton]s. Older laptop apps do not.
+  final bool buttonsWork;
 }
 
 /// Talks to the Kotlin side, which does all the real work.
@@ -37,12 +44,13 @@ class Speaker {
       laptop: map['laptop'] as String,
       held: map['held'] as bool,
       problem: _parse(Problem.values, map['problem'] as String?),
+      buttonsWork: map['buttonsWork'] as bool,
     );
   });
 
   Stream<Meter> get meter => _meter.receiveBroadcastStream().map((event) {
     final list = event as List;
-    return (level: list[0] as double, delayMs: list[1] as int, interruptions: list[2] as int);
+    return (level: list[0] as double, delayMs: list[1] as int, interruptions: list[2] as int, sounding: list[3] as bool);
   });
 
   Future<List<Laptop>> laptops() async {
@@ -55,10 +63,14 @@ class Speaker {
 
   Future<void> connect(String id) => _calls.invokeMethod('connect', id);
   Future<void> disconnect() => _calls.invokeMethod('disconnect');
+  Future<void> press(MediaButton button) => _calls.invokeMethod('press', _kotlinName(button));
   Future<void> resume() => _calls.invokeMethod('resume');
   Future<void> forget(String id) => _calls.invokeMethod('forget', id);
   Future<Mode> mode() async => _parse(Mode.values, await _calls.invokeMethod<String>('mode'))!;
   Future<void> setMode(Mode mode) => _calls.invokeMethod('setMode', mode.name.toUpperCase());
+
+  static String _kotlinName(Enum value) =>
+      value.name.replaceAllMapped(RegExp('[A-Z]'), (match) => '_${match[0]}').toUpperCase();
 
   /// Kotlin writes LAPTOP_QUIT where Dart writes laptopQuit.
   static T? _parse<T extends Enum>(List<T> values, String? name) {

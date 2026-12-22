@@ -21,6 +21,8 @@ class AudioOutput(context: Context, private val playout: Playout) {
     @Volatile var held = false
     /** Loudness of what is playing now, from 0 to 1. */
     @Volatile var level = 0f; private set
+    /** False once the laptop has been quiet for a moment, as after pausing a video. */
+    @Volatile var sounding = false; private set
     /** How long the phone itself takes between receiving sound and playing it. */
     @Volatile var latencyMs = 0; private set
 
@@ -42,12 +44,15 @@ class AudioOutput(context: Context, private val playout: Playout) {
         var written = 0L
         var underruns = 0
         var quiet = 0
+        var silentFor = 0
         try {
             track.play()
             while (running) {
                 playout.read(chunk)
                 if (held) chunk.fill(0)
                 level = if (held) 0f else playout.level
+                silentFor = if (playout.level == 0f) silentFor + 1 else 0
+                sounding = silentFor < SILENT_AFTER
 
                 val result = track.write(chunk, 0, chunk.size)
                 if (result < 0) return
@@ -101,6 +106,7 @@ class AudioOutput(context: Context, private val playout: Playout) {
     }
 
     companion object {
+        private const val SILENT_AFTER = 500 / Protocol.MS_PER_PACKET
         private const val REST_AFTER = 10_000 / Protocol.MS_PER_PACKET
 
         val ATTRIBUTES: AudioAttributes = AudioAttributes.Builder()

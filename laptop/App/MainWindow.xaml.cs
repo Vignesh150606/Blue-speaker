@@ -40,6 +40,7 @@ public partial class MainWindow : Window
         _server.Level += level => _level = level;
         _server.PhoneChanged += phone => OnUi(() => { _phone = phone; Refresh(); });
         _server.VolumeChanged += _ => OnUi(ShowVolume);
+        _server.ButtonPressed += MediaKeys.Press;
         _server.PairingCodeChanged += () => OnUi(Refresh);
         _server.PhonesChanged += phones => OnUi(() => { settings.Phones = phones; settings.Save(); Refresh(); });
         // The code contains this laptop's addresses, which change with the network.
