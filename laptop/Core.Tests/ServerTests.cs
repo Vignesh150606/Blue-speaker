@@ -18,6 +18,7 @@ public sealed class ServerTests : IDisposable
 #pragma warning restore CS0067
         public void Start() { }
         public void Dispose() { }
+        public void Play(byte[] data) => Data?.Invoke(data);
         public void Play(byte fill, int packets) => Data?.Invoke(Enumerable.Repeat(fill, packets * Protocol.AudioBytes).ToArray());
     }
 
@@ -80,9 +81,18 @@ public sealed class ServerTests : IDisposable
             Send(_out!.Seal(Protocol.Resend, _resends++, body));
         }
 
-        /// <summary>Waits for the next packet of one type, skipping others.</summary>
-        public (ulong Counter, byte[] Body)? Wait(byte wanted, int timeoutMs = 1500)
+        public void Bye() => Send(_out!.Seal(Protocol.PhoneBye, 0, []));
+
+        /// <summary>Waits for the next packet of one type, skipping others. Or for the <paramref name="last"/> one, until it is quiet.</summary>
+        public (ulong Counter, byte[] Body)? Wait(byte wanted, int timeoutMs = 1500, bool last = false)
         {
+            if (last)
+            {
+                (ulong, byte[])? latest = null;
+                while (Next(150) is { } packet)
+                    if (_in!.Open(packet, out byte type, out ulong counter) is { } body && type == wanted) latest = (counter, body);
+                return latest;
+            }
             var clock = Stopwatch.StartNew();
             while (clock.ElapsedMilliseconds < timeoutMs && Next(timeoutMs) is { } packet)
                 if (_in!.Open(packet, out byte type, out ulong counter) is { } body && type == wanted) return (counter, body);
@@ -246,7 +256,7 @@ public sealed class ServerTests : IDisposable
     {
         using FakePhone phone = Connected();
         using var gone = new ManualResetEventSlim();
-        _server.PhoneChanged += p => { if (p is null) gone.Set(); };
+        _server.PlayingChanged += () => { if (_server.Playing.Count == 0) gone.Set(); };
         Assert.True(gone.Wait(7000));
     }
 
@@ -324,5 +334,80 @@ public sealed class ServerTests : IDisposable
             Assert.Equal(press[0], phone.Wait(Protocol.Status)!.Value.Body[19]);
         }
         Assert.Equal([MediaButton.Next, MediaButton.Next, MediaButton.PlayPause], pressed);
+    }
+
+    /// <summary>What a current phone app adds to PING: volume, last request, press number, button, needed delay.</summary>
+    static byte[] Current(byte needed) => [50, 0, 0, 0, 0, needed];
+
+    static (byte Part, long Due) Timing(byte[] status) => (status[20], BinaryPrimitives.ReadInt64BigEndian(status.AsSpan(33)));
+
+    [Fact]
+    public void TwoPhonesPlayOneSideEachInStep()
+    {
+        _server.TwoPhones = true;
+        using FakePhone first = Connected();
+        first.Ping(volume: Current(90));
+        first.Wait(Protocol.Status);
+        _source.Play(1, 3); // the first phone is three packets ahead when the second one joins
+
+        using var second = new FakePhone(_server.Port, _server.PairingSecret, idByte: 2, name: "Galaxy");
+        second.Hello();
+        second.Ping(volume: Current(130));
+        second.Wait(Protocol.Status);
+        Assert.Equal([("Pixel", Part.Left, true), ("Galaxy", Part.Right, true)], _server.Playing.Select(p => (p.Name, p.Part, p.CanShare)));
+
+        Thread.Sleep(100); // until the first sound has ended, so that the next one starts a new schedule
+        // Left samples are 0x0101, right ones 0x0202.
+        _source.Play([.. Enumerable.Range(0, Protocol.AudioBytes).Select(i => (byte)(i % 4 < 2 ? 1 : 2))]);
+        long played = SpeakerServer.Clock();
+        (ulong Counter, byte[] Body) a = first.Wait(Protocol.Audio, last: true)!.Value, b = second.Wait(Protocol.Audio, last: true)!.Value;
+        Assert.All(a.Body, x => Assert.Equal(1, x));
+        Assert.All(b.Body, x => Assert.Equal(2, x));
+
+        first.Ping(volume: Current(90));
+        second.Ping(volume: Current(130));
+        (byte partA, long dueA) = Timing(first.Wait(Protocol.Status, last: true)!.Value.Body);
+        (byte partB, long dueB) = Timing(second.Wait(Protocol.Status, last: true)!.Value.Body);
+        Assert.Equal((1, 2), (partA, partB));
+        // Counted from its own packet 0, each is told the same moment for the same sound.
+        Assert.Equal(dueA + (long)a.Counter * 5000, dueB + (long)b.Counter * 5000, 100.0);
+        // Late enough for the slower phone.
+        Assert.InRange(dueB + (long)b.Counter * 5000 - played, 140_000, 151_000);
+
+        second.Bye();
+        SpinWait.SpinUntil(() => _server.Playing.Count == 1, 1000);
+        Assert.Equal(Part.Both, _server.Playing.Single().Part);
+        first.Ping(volume: Current(90));
+        Assert.Equal(((byte)0, 0L), Timing(first.Wait(Protocol.Status, last: true)!.Value.Body));
+    }
+
+    [Fact]
+    public void PhoneWithAnOlderAppTakesOverInstead()
+    {
+        _server.TwoPhones = true;
+        using FakePhone first = Connected();
+        using var second = new FakePhone(_server.Port, _server.PairingSecret, idByte: 2, name: "Galaxy");
+        second.Hello();
+        second.Ping(volume: Current(90));
+        Assert.Equal((byte)ByeReason.AnotherPhone, first.Wait(Protocol.Bye)!.Value.Body[0]);
+        Assert.Equal("Galaxy", _server.Playing.Single().Name);
+    }
+
+    [Fact]
+    public void ThirdPhoneReplacesTheFirst()
+    {
+        _server.TwoPhones = true;
+        var phones = new List<FakePhone>();
+        for (byte i = 1; i <= 3; i++)
+        {
+            var phone = new FakePhone(_server.Port, _server.PairingSecret, idByte: i, name: $"Phone {i}");
+            phones.Add(phone);
+            phone.Hello();
+            phone.Ping(volume: Current(90));
+            phone.Wait(Protocol.Status);
+        }
+        Assert.Equal(["Phone 2", "Phone 3"], _server.Playing.Select(p => p.Name));
+        Assert.Equal((byte)ByeReason.AnotherPhone, phones[0].Wait(Protocol.Bye)!.Value.Body[0]);
+        phones.ForEach(p => p.Dispose());
     }
 }

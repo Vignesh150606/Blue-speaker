@@ -18,7 +18,7 @@ sealed class PhoneSession : IDisposable
     readonly byte[]?[] _sentAudio = new byte[KeptPackets][];
     ulong _nextAudio, _nextStatus, _nextBye;
     ulong? _lastPing, _lastResend;
-    long _lastPhoneClock;
+    long _lastPhoneClock, _lastPingCame;
     /// <summary>Numbers each volume the laptop asks for. 0 means it has not asked yet.</summary>
     byte _volumeRequest, _wantedVolume;
     byte _lastPress;
@@ -34,6 +34,12 @@ sealed class PhoneSession : IDisposable
     public long Resent { get; private set; }
     /// <summary>The phone's volume in percent, up to <see cref="SpeakerServer.MaxVolume"/>, or null if its app is too old to say.</summary>
     public int? Volume { get; private set; }
+    /// <summary>How long this phone needs between capture and hearing it, or null if its app is too old to play together with another.</summary>
+    public int? NeededDelayMs { get; private set; }
+    /// <summary>The number of the block that this session sent as its packet 0.</summary>
+    public long FirstBlock { get; set; }
+    /// <summary>Which side this phone plays.</summary>
+    public Part Part { get; set; }
 
     public PhoneSession(Socket socket, PairedPhone phone, byte[] phoneNonce, EndPoint address, string laptopName)
     {
@@ -62,6 +68,7 @@ sealed class PhoneSession : IDisposable
         {
             case Protocol.Ping when body.Length >= 8 && IsNew(ref _lastPing, counter):
                 _lastPhoneClock = BinaryPrimitives.ReadInt64BigEndian(body);
+                _lastPingCame = SpeakerServer.Clock();
                 Active = true;
                 // Until the phone has followed the latest request, what it reports is out of date.
                 if (body.Length >= 12 && body[11] == _volumeRequest) Volume = Math.Min(body[10], SpeakerServer.MaxVolume);
@@ -71,6 +78,7 @@ sealed class PhoneSession : IDisposable
                     _lastPress = body[12];
                     if (Enum.IsDefined((MediaButton)body[13])) _pressed = (MediaButton)body[13];
                 }
+                if (body.Length >= 16) NeededDelayMs = BinaryPrimitives.ReadUInt16BigEndian(body.AsSpan(14));
                 break;
             case Protocol.Resend when Active && IsNew(ref _lastResend, counter):
                 ResendAudio(body);
@@ -133,15 +141,21 @@ sealed class PhoneSession : IDisposable
         Volume = _wantedVolume;
     }
 
-    public void SendStatus(bool idle)
+    /// <param name="due">When block 0 is due to be heard, by <see cref="SpeakerServer.Clock"/>. 0 while one phone plays alone.</param>
+    public void SendStatus(bool idle, long due)
     {
-        Span<byte> body = stackalloc byte[20];
+        Span<byte> body = stackalloc byte[41];
         BinaryPrimitives.WriteUInt64BigEndian(body, _nextAudio);
         body[8] = idle ? (byte)1 : (byte)0;
         BinaryPrimitives.WriteInt64BigEndian(body[9..], _lastPhoneClock);
         body[17] = _volumeRequest;
         body[18] = _wantedVolume;
         body[19] = _lastPress;
+        body[20] = (byte)Part;
+        long now = SpeakerServer.Clock();
+        BinaryPrimitives.WriteUInt32BigEndian(body[21..], (uint)Math.Min(now - _lastPingCame, uint.MaxValue));
+        BinaryPrimitives.WriteInt64BigEndian(body[25..], now);
+        BinaryPrimitives.WriteInt64BigEndian(body[33..], due == 0 ? 0 : due + FirstBlock * SpeakerServer.BlockUs);
         Send(_toPhone.Seal(Protocol.Status, _nextStatus++, body));
     }
 
@@ -169,6 +183,9 @@ sealed class PhoneSession : IDisposable
         _fromPhone.Dispose();
     }
 }
+
+/// <summary>What a phone plays: everything, or one side of two.</summary>
+public enum Part : byte { Both, Left, Right }
 
 /// <summary>Buttons on the phone that control what the laptop plays.</summary>
 public enum MediaButton : byte { PlayPause = 1, Next = 2, Previous = 3 }

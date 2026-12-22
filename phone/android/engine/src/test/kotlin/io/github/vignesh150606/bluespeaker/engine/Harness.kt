@@ -17,12 +17,20 @@ private class LossySocket(private val loss: Double) : DatagramSocket(null as jav
     }
 }
 
-/** Plays from a real laptop program into a WAV file. Arguments: file holding the pairing code, wav, seconds, loss, clock ppm. */
+/**
+ * Plays from a real laptop program into a WAV file.
+ * Arguments: file holding the pairing code, wav, seconds, loss, clock ppm. Then any of: wait, press,
+ * id=<number>, clock=<ms its clock is ahead>, out=<ms from sound to ear>.
+ */
 fun main(args: Array<String>) {
     val code = (PairingCode.parse(File(args[0]).readText()) as PairingCode.Valid).code
     val seconds = args[2].toInt()
     val loss = args[3].toDouble()
     val ppm = args[4].toDouble()
+    fun option(name: String, otherwise: Long) = args.firstOrNull { it.startsWith("$name=") }?.substringAfter("=")?.toLong() ?: otherwise
+    val id = option("id", 5)
+    val ahead = option("clock", 0) * 1000
+    val outputUs = option("out", 50) * 1000
     val playout = Playout(Mode.VIDEO)
     val listener = object : SpeakerListener {
         val begin = System.nanoTime()
@@ -30,6 +38,7 @@ fun main(args: Array<String>) {
         override fun onSearching(again: Boolean) = say("searching again=$again")
         override fun onConnected(laptopName: String, address: InetSocketAddress) = say("connected to $laptopName at $address")
         override fun onButtonsWork(work: Boolean) = say("buttons work: $work")
+        override fun onPart(part: Part) = say("part: $part")
         override fun onWaiting() = say("waiting")
         override fun onStopped(reason: StopReason) = say("stopped: $reason")
     }
@@ -39,9 +48,9 @@ fun main(args: Array<String>) {
         override fun set(percent: Int) { this.percent = percent; listener.say("volume set to $percent") }
     }
     val laptop = Laptop(code.laptopId, code.secret, "laptop", code.addresses, code.port)
-    val client = SpeakerClient(laptop, ByteArray(16) { 5 }, "Test harness", playout, listener, volume, openSocket = {
+    val client = SpeakerClient(laptop, ByteArray(16) { id.toByte() }, if (id == 5L) "Test harness" else "Test phone $id", playout, listener, volume, openSocket = {
         LossySocket(loss).apply { reuseAddress = true; receiveBufferSize = 512 * 1024; bind(InetSocketAddress(0)) }
-    }, waits = { "wait" in args })
+    }, waits = { "wait" in args }, clock = { System.nanoTime() / 1000 + ahead })
     val network = thread { client.run() }
 
     val out = ByteBuffer.allocate(44 + seconds * 192000).order(ByteOrder.LITTLE_ENDIAN)
@@ -50,6 +59,7 @@ fun main(args: Array<String>) {
     val chunk = ShortArray(Protocol.SAMPLES_PER_PACKET)
     val begin = System.nanoTime()
     println("start " + System.currentTimeMillis())
+    println("first sample heard at ${begin / 1000 + outputUs} us")
     for (step in 0 until seconds * 200) {
         // Only on request: these reach whatever the laptop is really playing.
         if (step == 500 && "press" in args) MediaButton.entries.forEach { repeat(2) { _ -> client.press(it) } }
@@ -60,7 +70,7 @@ fun main(args: Array<String>) {
             if (wait <= 0) break
             Thread.sleep(wait / 1_000_000, (wait % 1_000_000).toInt())
         }
-        playout.read(chunk)
+        playout.read(chunk, System.nanoTime() / 1000 + ahead, due / 1000 + outputUs + ahead)
         for (s in chunk) out.putShort(s)
         if (step % 1000 == 999) listener.say("buffered ${playout.bufferedMs} ms, target ${playout.targetMs}, lost ${playout.lost}, interruptions ${playout.interruptions}, round trip ${client.roundTripMs} ms")
     }

@@ -22,7 +22,6 @@ public partial class MainWindow : Window
     static readonly SoundApp AllApps = new("", "All apps");
     bool _listingApps;
     bool _showingVolume;
-    PairedPhone? _phone;
     string? _captureProblem;
     volatile float _level;
 
@@ -32,6 +31,7 @@ public partial class MainWindow : Window
         _settings = settings;
         _mute = new LaptopMute(settings);
         MuteSwitch.IsChecked = settings.MuteLaptop;
+        TwoPhonesSwitch.IsChecked = settings.TwoPhones;
         AutostartSwitch.IsChecked = Autostart.IsOn;
         _keys = new VolumeKeys(this);
         _keys.StepPressed += direction => ChangeVolume(volume => StepVolume(volume, direction));
@@ -41,9 +41,9 @@ public partial class MainWindow : Window
         var source = _source = new LoopbackSource { Program = settings.SoundFrom?.Program };
         ListApps([]);
         source.ProblemChanged += problem => OnUi(() => { _captureProblem = problem; Refresh(); });
-        _server = new SpeakerServer(new ServerOptions(settings.LaptopId, Environment.MachineName), source, settings.Phones);
+        _server = new SpeakerServer(new ServerOptions(settings.LaptopId, Environment.MachineName), source, settings.Phones) { TwoPhones = settings.TwoPhones };
         _server.Level += level => _level = level;
-        _server.PhoneChanged += phone => OnUi(() => { _phone = phone; Refresh(); });
+        _server.PlayingChanged += () => OnUi(Refresh);
         _server.VolumeChanged += _ => OnUi(ShowVolume);
         _server.ButtonPressed += MediaKeys.Press;
         _server.PairingCodeChanged += () => OnUi(Refresh);
@@ -56,6 +56,7 @@ public partial class MainWindow : Window
         Refresh();
 
         OnSwitch(MuteSwitch, on => { settings.MuteLaptop = on; settings.Save(); Refresh(); });
+        OnSwitch(TwoPhonesSwitch, on => { settings.TwoPhones = on; settings.Save(); _server.TwoPhones = on; });
         OnSwitch(AutostartSwitch, Autostart.Set);
     }
 
@@ -64,11 +65,21 @@ public partial class MainWindow : Window
 
     void Refresh()
     {
-        bool playing = _phone is not null;
-        CodePlate.Visibility = WaitingPanel.Visibility = playing ? Visibility.Collapsed : Visibility.Visible;
-        Grille.Visibility = PlayingPanel.Visibility = playing ? Visibility.Visible : Visibility.Collapsed;
+        IReadOnlyList<PlayingPhone> phonesPlaying = [.. _server.Playing.OrderBy(p => p.Part)];
+        bool playing = phonesPlaying.Count > 0, both = phonesPlaying.Count == 2;
+        bool wantsSecond = phonesPlaying.Count == 1 && _settings.TwoPhones; // so keep showing the code
+        WaitingPanel.Visibility = playing ? Visibility.Collapsed : Visibility.Visible;
+        PlayingPanel.Visibility = playing ? Visibility.Visible : Visibility.Collapsed;
+        CodePlate.Visibility = playing && !wantsSecond ? Visibility.Collapsed : Visibility.Visible;
+        Grille.Visibility = playing && !wantsSecond ? Visibility.Visible : Visibility.Collapsed;
+        SecondPhone.Visibility = Swap.Visibility = both ? Visibility.Visible : Visibility.Collapsed;
+        PlayingOn.Text = both ? "Left side" : "Playing on";
+        SecondPhoneName.Text = both ? phonesPlaying[1].Name : "";
+        PlayingText.Text = !wantsSecond ? "You can minimise this window, but keep it open."
+            : phonesPlaying[0].CanShare ? "Now connect the second phone. If it is new here, scan the code with it. Until then this one plays both sides."
+            : "Its Blue Speaker app is too old to play together with a second phone. Get the update from " + Website + ".";
         AutostartSwitch.Visibility = playing ? Visibility.Collapsed : Visibility.Visible;
-        PhoneName.Text = _phone?.Name ?? "";
+        PhoneName.Text = playing ? phonesPlaying[0].Name : "";
         _mute.Set(playing && _settings.MuteLaptop);
         ShowVolume();
 
@@ -85,7 +96,7 @@ public partial class MainWindow : Window
             (playing && _source.ProgramIsMissing ? $"{_settings.SoundFrom?.Name} is not open on this laptop, so there is nothing to hear yet." : null) ??
             (offline && !playing ? "This laptop is not on a network. Join the same Wi-Fi as the phone, or the phone\u2019s hotspot." : "");
         Problem.Visibility = Problem.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-        if (!playing) Code.Text = _server.PairingCode();
+        if (!playing || wantsSecond) Code.Text = _server.PairingCode();
     }
 
     void ShowVolume()
@@ -153,6 +164,8 @@ public partial class MainWindow : Window
     }
 
     void OnDisconnect(object sender, RoutedEventArgs e) => _server.Disconnect();
+
+    void OnSwap(object sender, RoutedEventArgs e) => _server.SwapSides();
 
     void OnForget(object sender, RoutedEventArgs e) => _server.Forget((PairedPhone)((Button)sender).DataContext);
 

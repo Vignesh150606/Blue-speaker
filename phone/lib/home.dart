@@ -140,7 +140,7 @@ class _HomeScreenState extends State<HomeScreen> {
           widget.speaker.setMode(mode);
         },
         onResume: widget.speaker.resume,
-        onSound: () => showSoundSettings(context, widget.speaker),
+        onSound: () => showSoundSettings(context, widget.speaker, together: _state.part != Part.both),
         onDisconnect: widget.speaker.disconnect,
       ),
       Phase.waiting => _Waiting(laptop: _state.laptop, onStop: widget.speaker.disconnect),
@@ -247,7 +247,7 @@ class _Off extends StatelessWidget {
     ),
     Problem.laptopQuit => ('Blue Speaker closed on $laptop', 'Open it there to play again.'),
     Problem.laptopDisconnected => ('$laptop disconnected', 'Choose it below to play again.'),
-    Problem.anotherPhone => ('Another phone took over', '$laptop plays through one phone at a time.'),
+    Problem.anotherPhone => ('Another phone took over', 'To use both together, switch on two phones in the laptop app.'),
     Problem.removed || Problem.unknownKey => ('$laptop forgot this phone', 'Scan its code to connect again.'),
     Problem.laptopIsNewer => ('Update this app', '$laptop has a newer Blue Speaker. Get the update from $websiteAddress.'),
     Problem.laptopIsOlder => ('Update the laptop', '$laptop has an older Blue Speaker. Get the update from $websiteAddress.'),
@@ -450,7 +450,18 @@ class _Playing extends StatelessWidget {
             decoration: BoxDecoration(color: state.held ? Shade.hole : Shade.lamp, shape: BoxShape.circle),
           ),
           const SizedBox(width: 10),
-          Text(state.held ? 'Paused on this phone' : 'Playing sound from', style: Lettering.body),
+          Flexible(
+            child: Text(
+              state.held
+                  ? 'Paused on this phone'
+                  : switch (state.part) {
+                      Part.both => 'Playing sound from',
+                      Part.left => 'Playing the left side from',
+                      Part.right => 'Playing the right side from',
+                    },
+              style: Lettering.body,
+            ),
+          ),
         ],
       ),
       const SizedBox(height: 6),

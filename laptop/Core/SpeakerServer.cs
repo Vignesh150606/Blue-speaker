@@ -5,10 +5,13 @@ using System.Security.Cryptography;
 
 namespace BlueSpeaker.Core;
 
+/// <param name="CanShare">Whether its app is new enough to play together with another phone.</param>
+public sealed record PlayingPhone(string Name, Part Part, bool CanShare);
+
 public sealed record ServerOptions(byte[] LaptopId, string LaptopName, int Port = Protocol.DefaultLaptopPort);
 
 /// <summary>
-/// Announces this laptop, pairs phones and streams audio to one phone at a time.
+/// Announces this laptop, pairs phones and streams audio to one phone, or to two as left and right.
 /// Events can arrive on any thread.
 /// </summary>
 public sealed class SpeakerServer : IDisposable
@@ -29,16 +32,24 @@ public sealed class SpeakerServer : IDisposable
     readonly byte[] _block = new byte[Protocol.AudioBytes];
     readonly Thread _receiver;
     readonly System.Threading.Timer _timer;
-    PhoneSession? _active;
+    /// <summary>The phones now playing, at most two. The first plays the left side, unless swapped.</summary>
+    readonly List<PhoneSession> _playing = [];
+    readonly byte[] _side = new byte[Protocol.AudioBytes];
+    bool _twoPhones, _swapped;
     int _blockFill, _silentPackets;
     long _lastSound, _nextBeacon;
+    /// <summary>Counts every block sent. With <see cref="_start"/> it gives each block its time.</summary>
+    long _blocks;
+    /// <summary>When block 0 was captured, or would have been, by <see cref="Clock"/>.</summary>
+    double _start;
+    int _sharedDelayMs;
     bool _idle = true, _closing;
 
     public byte[] PairingSecret { get; private set; } = RandomNumberGenerator.GetBytes(Protocol.SecretSize);
     public int Port { get; }
 
-    /// <summary>The phone now playing, or null.</summary>
-    public event Action<PairedPhone?>? PhoneChanged;
+    /// <summary>Phones started or stopped playing, or changed sides. See <see cref="Playing"/>.</summary>
+    public event Action? PlayingChanged;
     /// <summary>The list of paired phones changed and should be saved.</summary>
     public event Action<IReadOnlyList<PairedPhone>>? PhonesChanged;
     /// <summary>The pairing code was used up. Show a new one.</summary>
@@ -86,34 +97,68 @@ public sealed class SpeakerServer : IDisposable
     public string PairingCode() => Protocol.PairingCode(_options.LaptopId, PairingSecret, Port,
         NetworkAddresses.Find().Take(4).Select(a => a.Address.GetAddressBytes()));
 
-    /// <summary>The phone's volume in percent. Null without a phone, or if its app is too old to say.</summary>
-    public int? Volume { get { lock (_gate) return _active?.Volume; } }
+    /// <summary>The first phone's volume in percent. Null without a phone, or if its app is too old to say.</summary>
+    public int? Volume { get { lock (_gate) return _playing.FirstOrDefault()?.Volume; } }
 
     /// <summary>100 is the most Android offers. Above that the phone makes the sound itself louder.</summary>
     public const byte MaxVolume = 200;
 
+    /// <summary>Sets the first phone's volume, and moves a second one by the same amount, so the balance stays.</summary>
     public void SetVolume(int percent)
     {
         lock (_gate)
         {
-            if (_active?.Volume is null) return;
-            _active.AskForVolume(percent);
-            _active.SendStatus(_idle);
+            if (Volume is not { } before) return;
+            int now = Math.Clamp(percent, 0, MaxVolume);
+            foreach (PhoneSession session in _playing)
+            {
+                if (session.Volume is { } volume) session.AskForVolume(volume + now - before);
+                session.SendStatus(_idle, Due());
+            }
         }
+    }
+
+    public IReadOnlyList<PlayingPhone> Playing
+    {
+        get { lock (_gate) return [.. _playing.Select(s => new PlayingPhone(s.Phone.Name, s.Part, s.NeededDelayMs is not null))]; }
+    }
+
+    /// <summary>Let a second phone join as the other side, instead of taking over.</summary>
+    public bool TwoPhones
+    {
+        get => _twoPhones;
+        set
+        {
+            lock (_gate)
+            {
+                _twoPhones = value;
+                if (!value && _playing.Count > 1) Remove(_playing[1], ByeReason.AnotherPhone);
+            }
+            PlayingChanged?.Invoke();
+        }
+    }
+
+    public void SwapSides()
+    {
+        lock (_gate)
+        {
+            _swapped = !_swapped;
+            AssignParts();
+        }
+        PlayingChanged?.Invoke();
     }
 
     public void Disconnect() => End(ByeReason.Disconnected);
 
     public void Forget(PairedPhone phone)
     {
-        bool playing;
         lock (_gate)
         {
             _phones.RemoveAll(p => p.PhoneId.AsSpan().SequenceEqual(phone.PhoneId));
             _pending.RemoveAll(s => s.Phone.PhoneId.AsSpan().SequenceEqual(phone.PhoneId));
-            playing = _active?.Phone.PhoneId.AsSpan().SequenceEqual(phone.PhoneId) == true;
+            if (_playing.Find(s => s.Phone.PhoneId.AsSpan().SequenceEqual(phone.PhoneId)) is { } session) Remove(session, ByeReason.Removed);
         }
-        if (playing) End(ByeReason.Removed);
+        PlayingChanged?.Invoke();
         PhonesChanged?.Invoke(Phones());
     }
 
@@ -122,16 +167,72 @@ public sealed class SpeakerServer : IDisposable
         lock (_gate) return [.. _phones];
     }
 
-    void End(ByeReason? reason)
+    void End(ByeReason reason)
     {
         lock (_gate)
         {
-            if (_active is null) return;
-            if (reason is { } r) _active.SendBye(r);
-            _active.Dispose();
-            _active = null;
+            if (_playing.Count == 0) return;
+            foreach (PhoneSession session in _playing.ToArray()) Remove(session, reason);
         }
-        PhoneChanged?.Invoke(null);
+        PlayingChanged?.Invoke();
+    }
+
+    /// <summary>Call with the lock held, and raise <see cref="PlayingChanged"/> after letting go of it.</summary>
+    void Remove(PhoneSession session, ByeReason? reason)
+    {
+        if (reason is { } r) session.SendBye(r);
+        session.Dispose();
+        _playing.Remove(session);
+        AssignParts();
+    }
+
+    /// <summary>Call with the lock held.</summary>
+    void AssignParts()
+    {
+        for (int i = 0; i < _playing.Count; i++)
+            _playing[i].Part = _playing.Count == 1 ? Part.Both : i == 0 == !_swapped ? Part.Left : Part.Right;
+        _sharedDelayMs = 0;
+        SendStatuses();
+    }
+
+    void SendStatuses()
+    {
+        long due = Due();
+        foreach (PhoneSession session in _playing) session.SendStatus(_idle, due);
+    }
+
+    // ---- Playing in step ----
+
+    public const int BlockUs = 5000;
+
+    /// <summary>The clock that two phones agree on, in microseconds.</summary>
+    public static long Clock() => (long)(System.Diagnostics.Stopwatch.GetTimestamp() / (System.Diagnostics.Stopwatch.Frequency / 1e6));
+
+    /// <summary>
+    /// When block 0 is due to be heard, or 0 with fewer than two phones. Both phones get the same
+    /// answer, and each works out for itself when to play a block to be heard on time.
+    /// </summary>
+    long Due()
+    {
+        if (_playing.Count < 2) return 0;
+        int needed = _playing.Max(s => s.NeededDelayMs ?? 0);
+        // A change makes both phones jump, so leave some room, and shorten it only while nothing plays.
+        if (needed > _sharedDelayMs) _sharedDelayMs = needed + 20;
+        return (long)_start + _sharedDelayMs * 1000L;
+    }
+
+    /// <summary>Keeps <see cref="_start"/> in step with the sound card, whose clock differs from <see cref="Clock"/>.</summary>
+    void FollowSoundCard(bool resumed)
+    {
+        double start = Clock() - _blocks * (double)BlockUs;
+        if (!resumed && Math.Abs(start - _start) < 100_000)
+        {
+            _start += (start - _start) * 0.002; // slowly, because Windows hands over sound unevenly
+            return;
+        }
+        _start = start;
+        _sharedDelayMs = 0;
+        SendStatuses(); // the phones need the new times before the sound
     }
 
     // ---- Sound ----
@@ -160,24 +261,33 @@ public sealed class SpeakerServer : IDisposable
         _silentPackets = silent ? _silentPackets + 1 : 0;
         if (_silentPackets > MaxSilentPackets)
         {
-            SetIdle(true);
+            SetIdle();
             return;
         }
-        SetIdle(false);
-        _active?.SendAudio(silent ? [] : _block);
-        if (_active is not null) Level?.Invoke(silent ? 0 : Loudness(_block));
+        bool resumed = _idle;
+        _idle = false;
+        FollowSoundCard(resumed);
+        foreach (PhoneSession session in _playing) session.SendAudio(silent ? [] : Side(session.Part));
+        _blocks++;
+        if (_playing.Count > 0) Level?.Invoke(silent ? 0 : Loudness(_block));
     }
 
-    void SetIdle(bool idle)
+    /// <summary>The block as it is, or one of its two sides on both channels.</summary>
+    ReadOnlySpan<byte> Side(Part part)
     {
-        if (idle == _idle) return;
-        _idle = idle;
-        // Tell the phone at once, so it knows the sound ended and packets were not lost.
-        if (idle)
-        {
-            _active?.SendStatus(true);
-            Level?.Invoke(0);
-        }
+        if (part == Part.Both) return _block;
+        ReadOnlySpan<short> from = System.Runtime.InteropServices.MemoryMarshal.Cast<byte, short>(_block);
+        Span<short> to = System.Runtime.InteropServices.MemoryMarshal.Cast<byte, short>(_side.AsSpan());
+        for (int i = 0; i < from.Length; i += 2) to[i] = to[i + 1] = from[part == Part.Left ? i : i + 1];
+        return _side;
+    }
+
+    void SetIdle()
+    {
+        if (_idle) return;
+        _idle = true;
+        SendStatuses(); // at once, so the phone knows the sound ended and packets were not lost
+        Level?.Invoke(0);
     }
 
     static float Loudness(byte[] block)
@@ -204,9 +314,13 @@ public sealed class SpeakerServer : IDisposable
                     _block.AsSpan(_blockFill).Clear();
                     SendBlock();
                 }
-                SetIdle(true);
+                SetIdle();
             }
-            timedOut = _active is not null && now - _active.LastHeard > PhoneTimeoutMs;
+            foreach (PhoneSession session in _playing.Where(s => now - s.LastHeard > PhoneTimeoutMs).ToArray())
+            {
+                Remove(session, null);
+                timedOut = true;
+            }
             _pending.RemoveAll(s =>
             {
                 if (now - s.LastHeard <= PhoneTimeoutMs) return false;
@@ -214,7 +328,7 @@ public sealed class SpeakerServer : IDisposable
                 return true;
             });
         }
-        if (timedOut) End(null);
+        if (timedOut) PlayingChanged?.Invoke();
         if (now >= _nextBeacon)
         {
             _nextBeacon = now + BeaconEveryMs;
@@ -297,8 +411,8 @@ public sealed class SpeakerServer : IDisposable
             if (body is null || Protocol.ReadHello(body) is not { } hello) return;
 
             // The phone repeats HELLO until it hears back, so answer repeats with the same session.
-            PhoneSession? session = _pending.Append(_active)
-                .FirstOrDefault(s => s is not null && s.PhoneNonce.AsSpan().SequenceEqual(hello.PhoneNonce));
+            PhoneSession? session = _pending.Concat(_playing)
+                .FirstOrDefault(s => s.PhoneNonce.AsSpan().SequenceEqual(hello.PhoneNonce));
             if (session is null)
             {
                 if (_pending.Count >= MaxPending)
@@ -317,49 +431,61 @@ public sealed class SpeakerServer : IDisposable
     {
         if (packet.Length < Protocol.SessionHeaderSize) return;
         uint id = BinaryPrimitives.ReadUInt32BigEndian(packet[1..]);
-        PhoneSession? started = null;
-        bool newPhone = false, ended = false;
+        bool newPhone = false, changed = false;
         int? volume = null;
         MediaButton? button = null;
 
         lock (_gate)
         {
-            if (_active?.Id == id)
+            if (_playing.Find(s => s.Id == id) is { } session)
             {
-                int? before = _active.Volume;
-                byte type = _active.Receive(packet, from);
-                if (_active.Volume != before) volume = _active.Volume;
-                button = _active.TakePress();
-                ended = type == Protocol.PhoneBye;
-                if (type == Protocol.Ping) _active.SendStatus(_idle);
-            }
-            else if (_pending.FirstOrDefault(s => s.Id == id) is { } session &&
-                session.Receive(packet, from) == Protocol.Ping)
-            {
-                started = session;
-                _pending.Remove(session);
-                if (_active is not null)
+                int? before = session.Volume;
+                byte type = session.Receive(packet, from);
+                if (session.Volume != before) volume = session.Volume;
+                button = session.TakePress();
+                if (type == Protocol.Ping) session.SendStatus(_idle, Due());
+                if (type == Protocol.PhoneBye)
                 {
-                    bool samePhone = _active.Phone.PhoneId.AsSpan().SequenceEqual(session.Phone.PhoneId);
-                    if (!samePhone) _active.SendBye(ByeReason.AnotherPhone);
-                    _active.Dispose();
+                    Remove(session, null);
+                    changed = true;
                 }
-                _active = session;
-                session.SendStatus(_idle);
-                newPhone = Remember(session.Phone);
+            }
+            else if (_pending.Find(s => s.Id == id) is { } pending && pending.Receive(packet, from) == Protocol.Ping)
+            {
+                _pending.Remove(pending);
+                newPhone = Remember(pending.Phone);
+                Admit(pending);
+                changed = true;
             }
         }
 
         if (button is { } pressed) ButtonPressed?.Invoke(pressed);
-        if (ended) End(null);
-        else if (volume is { } percent) VolumeChanged?.Invoke(percent);
-        if (started is null) return;
+        if (volume is { } percent) VolumeChanged?.Invoke(percent);
         if (newPhone)
         {
             PhonesChanged?.Invoke(Phones());
             PairingCodeChanged?.Invoke();
         }
-        PhoneChanged?.Invoke(started.Phone);
+        if (changed) PlayingChanged?.Invoke();
+    }
+
+    /// <summary>Starts playing on a phone: again if it was cut off, next to another if allowed, or instead of it.</summary>
+    void Admit(PhoneSession session)
+    {
+        int place = _playing.FindIndex(s => s.Phone.PhoneId.AsSpan().SequenceEqual(session.Phone.PhoneId));
+        bool share = _twoPhones && _playing.Append(session).All(s => s.NeededDelayMs is not null);
+        if (place >= 0)
+        {
+            _playing[place].Dispose();
+            _playing[place] = session;
+        }
+        else
+        {
+            while (_playing.Count > (share ? 1 : 0)) Remove(_playing[0], ByeReason.AnotherPhone);
+            _playing.Add(session);
+        }
+        session.FirstBlock = _blocks;
+        AssignParts();
     }
 
     /// <summary>Saves a phone that just paired and retires the code it used.</summary>

@@ -20,6 +20,9 @@ enum class StopReason { LAPTOP_QUIT, LAPTOP_DISCONNECTED, ANOTHER_PHONE, REMOVED
 /** Buttons that control what the laptop plays. */
 enum class MediaButton(val code: Int) { PLAY_PAUSE(1), NEXT(2), PREVIOUS(3) }
 
+/** What this phone plays: everything, or one side while two phones play together. */
+enum class Part { BOTH, LEFT, RIGHT }
+
 interface SpeakerListener {
     /** Looking for the laptop. [again] is true if it was connected a moment ago. */
     fun onSearching(again: Boolean)
@@ -29,6 +32,7 @@ interface SpeakerListener {
     fun onStopped(reason: StopReason)
     /** Whether the laptop app is new enough to follow [SpeakerClient.press]. */
     fun onButtonsWork(work: Boolean)
+    fun onPart(part: Part)
 }
 
 /** The phone's volume: 0 to 100 is what Android offers, up to 200 is extra loudness on top. */
@@ -50,6 +54,8 @@ class SpeakerClient(
     private val giveUpAfterMs: Long = 60_000,
     /** Whether to wait for a laptop that quit or cannot be found, instead of stopping. */
     private val waits: () -> Boolean = { false },
+    /** Microseconds, by the same clock that tells [Playout.read] when sound is heard. */
+    private val clock: () -> Long = { System.nanoTime() / 1000 },
 ) {
     private val random = SecureRandom()
     private val keyId = Protocol.keyId(laptop.secret)
@@ -112,6 +118,7 @@ class SpeakerClient(
     private fun play(session: Session): StopReason? {
         listener.onConnected(session.laptopName, session.address)
         listener.onButtonsWork(false)
+        listener.onPart(Part.BOTH)
         return try {
             session.play()
         } catch (_: IOException) {
@@ -208,6 +215,8 @@ class SpeakerClient(
         /** The press the laptop has not confirmed yet. */
         private var pressed: MediaButton? = null
         private var buttonsWork = false
+        private val shared = SharedClock()
+        private var part = Part.BOTH
 
         /** Returns why the laptop ended the session, or null if the connection was lost or [stop] was called. */
         fun play(): StopReason? {
@@ -225,10 +234,16 @@ class SpeakerClient(
                     }
                 }
                 if (time >= nextPing) {
-                    nextPing = time + if (pressed == null) 500 else 100
-                    val body = ByteBuffer.allocate(14).putLong(time).putShort(playout.bufferedMs.coerceIn(0, 65535).toShort())
+                    nextPing = time + when {
+                        pings < 10 -> 50 // a quick start, so that the clocks agree before the first sound
+                        pressed != null -> 100
+                        playout.due != null -> 250
+                        else -> 500
+                    }
+                    val body = ByteBuffer.allocate(16).putLong(clock()).putShort(playout.bufferedMs.coerceIn(0, 65535).toShort())
                         .put(volume.get().toByte()).put(volumeRequest.toByte())
                         .put(pressNumber.toByte()).put((pressed?.code ?: 0).toByte())
+                        .putShort(playout.neededMs.toShort())
                     send(socket, outgoing.seal(Protocol.PING, pings++, body.array()), address)
                 }
                 val lost = playout.missing(time)
@@ -266,7 +281,8 @@ class SpeakerClient(
             val body = ByteBuffer.wrap(packet.body)
             playout.status(body.long, body.get().toInt() == 1)
             val pingTime = body.long
-            if (pingTime != 0L) roundTripMs = (now() - pingTime).toInt()
+            val received = clock()
+            if (pingTime != 0L) roundTripMs = ((received - pingTime) / 1000).toInt()
             if (body.remaining() < 2) return // an older laptop app
             val request = body.get().toInt() and 0xff
             val percent = body.get().toInt() and 0xff
@@ -279,6 +295,17 @@ class SpeakerClient(
             if (!buttonsWork) {
                 buttonsWork = true
                 listener.onButtonsWork(true)
+            }
+            if (body.remaining() < 21) return
+            val nowPart = Part.entries.getOrElse(body.get().toInt()) { Part.BOTH }
+            val held = body.int.toLong() and 0xffffffffL
+            val answered = body.long
+            val due = body.long
+            if (pingTime != 0L) shared.add(pingTime, received, answered, held)
+            playout.due = shared.offset?.takeIf { due != 0L }?.let { due - it.toLong() }
+            if (nowPart != part) {
+                part = nowPart
+                listener.onPart(part)
             }
         }
 

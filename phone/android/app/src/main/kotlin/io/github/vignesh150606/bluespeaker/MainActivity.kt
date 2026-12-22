@@ -53,7 +53,7 @@ class MainActivity : FlutterActivity() {
                 "sound" -> result.success(
                     listOf(
                         Speaker.volume.get(), Speaker.playout.tone.bass.roundToInt(), Speaker.playout.tone.treble.roundToInt(),
-                        Speaker.output?.onSpeaker == true,
+                        Speaker.output?.onSpeaker == true, Speaker.playout.earlierMs,
                     ),
                 )
                 "setVolume" -> { Speaker.volume.set(call.arguments as Int); result.success(null) }
@@ -62,6 +62,11 @@ class MainActivity : FlutterActivity() {
                     Speaker.playout.tone.bass = bass
                     Speaker.playout.tone.treble = treble
                     settings.edit().putFloat("bass", bass).putFloat("treble", treble).apply()
+                    result.success(null)
+                }
+                "setEarlier" -> {
+                    Speaker.playout.earlierMs = call.arguments as Int
+                    settings.edit().putInt("earlierMs", Speaker.playout.earlierMs).apply()
                     result.success(null)
                 }
                 else -> result.notImplemented()
@@ -110,7 +115,7 @@ class MainActivity : FlutterActivity() {
 
     private fun describe(state: Speaker.State) = mapOf(
         "phase" to state.phase.name, "laptop" to state.laptop, "held" to state.held, "problem" to state.problem,
-        "buttonsWork" to state.buttonsWork,
+        "buttonsWork" to state.buttonsWork, "part" to state.part.name,
     )
 
     private fun pair(text: String): String = when (val result = PairingCode.parse(text)) {

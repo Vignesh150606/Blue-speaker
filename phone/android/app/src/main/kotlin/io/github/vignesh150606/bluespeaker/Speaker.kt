@@ -6,6 +6,7 @@ import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
 import io.github.vignesh150606.bluespeaker.engine.Mode
+import io.github.vignesh150606.bluespeaker.engine.Part
 import io.github.vignesh150606.bluespeaker.engine.Playout
 
 /** What the speaker is doing. Shared by the service, which changes it, and the screen, which shows it. */
@@ -21,6 +22,8 @@ object Speaker {
         val problem: String? = null,
         /** Whether the laptop follows play, next and previous. */
         val buttonsWork: Boolean = false,
+        /** Which side this phone plays, while two play together. */
+        val part: Part = Part.BOTH,
     )
 
     private val main = Handler(Looper.getMainLooper())
@@ -40,6 +43,7 @@ object Speaker {
         val saved = settings(context)
         playout.mode = Mode.valueOf(saved.getString("mode", null) ?: Mode.VIDEO.name)
         connectsItself = saved.getBoolean("connectsItself", false)
+        playout.earlierMs = saved.getInt("earlierMs", 0)
         playout.tone.bass = saved.getFloat("bass", 0f)
         playout.tone.treble = saved.getFloat("treble", 0f)
     }

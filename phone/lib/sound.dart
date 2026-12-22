@@ -5,19 +5,21 @@ import 'package:material_ui/material_ui.dart';
 import 'speaker.dart';
 import 'style.dart';
 
-Future<void> showSoundSettings(BuildContext context, Speaker speaker) => showModalBottomSheet(
+/// With [together], also offers what matters while two phones play.
+Future<void> showSoundSettings(BuildContext context, Speaker speaker, {required bool together}) => showModalBottomSheet(
   context: context,
   isScrollControlled: true,
   showDragHandle: true,
   backgroundColor: Shade.hole,
-  builder: (_) => SoundSettings(speaker: speaker),
+  builder: (_) => SoundSettings(speaker: speaker, together: together),
 );
 
 /// Volume, bass and treble. Every change is heard at once.
 class SoundSettings extends StatefulWidget {
-  const SoundSettings({super.key, required this.speaker});
+  const SoundSettings({super.key, required this.speaker, required this.together});
 
   final Speaker speaker;
+  final bool together;
 
   @override
   State<SoundSettings> createState() => _SoundSettingsState();
@@ -55,16 +57,33 @@ class _SoundSettingsState extends State<SoundSettings> {
     var percent = value.round();
     if ((percent - 100).abs() < 5) percent = 100; // easy to stop exactly at 100
     if (percent == now.volume) return;
-    setState(() => _sound = (volume: percent, bass: now.bass, treble: now.treble, canGoLouder: now.canGoLouder));
+    _change(volume: percent);
     widget.speaker.setVolume(percent);
   }
 
   void _setTone({int? bass, int? treble}) {
+    final before = _sound!;
+    _change(bass: bass, treble: treble);
+    if (_sound != before) widget.speaker.setTone(bass: _sound!.bass, treble: _sound!.treble);
+  }
+
+  void _setEarlier(int ms) {
+    if (ms == _sound!.earlierMs) return;
+    _change(earlierMs: ms);
+    widget.speaker.setEarlier(ms);
+  }
+
+  void _change({int? volume, int? bass, int? treble, int? earlierMs}) {
     final now = _sound!;
-    final next = (volume: now.volume, bass: bass ?? now.bass, treble: treble ?? now.treble, canGoLouder: now.canGoLouder);
-    if (next == now) return;
-    setState(() => _sound = next);
-    widget.speaker.setTone(bass: next.bass, treble: next.treble);
+    setState(
+      () => _sound = (
+        volume: volume ?? now.volume,
+        bass: bass ?? now.bass,
+        treble: treble ?? now.treble,
+        canGoLouder: now.canGoLouder,
+        earlierMs: earlierMs ?? now.earlierMs,
+      ),
+    );
   }
 
   @override
@@ -99,6 +118,14 @@ class _SoundSettingsState extends State<SoundSettings> {
                 child: const Text('Reset bass and treble'),
               ),
             ),
+            if (widget.together) ...[
+              const SizedBox(height: 10),
+              _slider('Timing', '${signed(sound.earlierMs)} ms', sound.earlierMs, -60, 60, (value) => _setEarlier(value.round())),
+              Text(
+                'If the two phones sound like an echo, move this on one of them until it is gone.',
+                style: Lettering.body.copyWith(fontSize: 15),
+              ),
+            ],
           ],
         ),
       ),

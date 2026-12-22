@@ -11,6 +11,7 @@ import android.os.Process
 import io.github.vignesh150606.bluespeaker.engine.Playout
 import io.github.vignesh150606.bluespeaker.engine.Protocol
 import kotlin.concurrent.thread
+import kotlin.math.abs
 
 /** Moves sound from [playout] to the phone's speaker on its own high-priority thread. */
 class AudioOutput(context: Context, private val playout: Playout) {
@@ -48,10 +49,16 @@ class AudioOutput(context: Context, private val playout: Playout) {
         var underruns = 0
         var quiet = 0
         var silentFor = 0
+        /** When frame 0 of the track was heard, or would have been, in microseconds. */
+        var begin: Long? = null
+        var startedAt = System.nanoTime()
         try {
             track.play()
             while (running) {
-                playout.read(chunk)
+                val now = System.nanoTime() / 1000
+                val heardAt = begin?.plus(framesToUs(written))
+                if (heardAt != null) latencyMs = ((heardAt - now) / 1000).toInt().coerceIn(0, 1000)
+                playout.read(chunk, now, heardAt)
                 if (held) chunk.fill(0)
                 level = if (held) 0f else playout.level
                 silentFor = if (playout.level == 0f) silentFor + 1 else 0
@@ -66,6 +73,8 @@ class AudioOutput(context: Context, private val playout: Playout) {
                     // Nothing for 10 seconds: let the audio hardware sleep until sound arrives.
                     track.pause()
                     while (running && playout.isEmpty) Thread.sleep(10)
+                    begin = null
+                    startedAt = System.nanoTime()
                     track.play()
                     quiet = 0
                 }
@@ -75,16 +84,19 @@ class AudioOutput(context: Context, private val playout: Playout) {
                     track.routedDevice?.type?.let { onSpeaker = it == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER || it == TYPE_BUILTIN_SPEAKER_SAFE }
                     if (!onSpeaker) playout.tone.boost = 0f
                 }
+                // Often until Android first knows, then now and then.
+                val knownFor = if (begin == null) Protocol.SAMPLE_RATE / 50 else Protocol.SAMPLE_RATE / 2
+                if (written % knownFor == 0L && track.getTimestamp(timestamp) && timestamp.nanoTime > startedAt) {
+                    val measured = timestamp.nanoTime / 1000 - framesToUs(timestamp.framePosition)
+                    val before = begin
+                    // Average out the small errors, but follow at once if the track really stopped for a moment.
+                    begin = if (before == null || abs(measured - before) > 5000) measured else before + (measured - before) / 4
+                }
                 if (written % (Protocol.SAMPLE_RATE / 2) == 0L) {
                     // Start with the shortest delay, and give the phone more slack only if it stutters.
                     if (track.underrunCount > underruns) {
                         underruns = track.underrunCount
                         track.setBufferSizeInFrames(track.bufferSizeInFrames + burst)
-                    }
-                    if (track.getTimestamp(timestamp)) {
-                        val playedNow = timestamp.framePosition +
-                            (System.nanoTime() - timestamp.nanoTime) * Protocol.SAMPLE_RATE / 1_000_000_000
-                        latencyMs = ((written - playedNow) * 1000 / Protocol.SAMPLE_RATE).toInt().coerceIn(0, 1000)
                     }
                 }
             }
@@ -112,6 +124,8 @@ class AudioOutput(context: Context, private val playout: Playout) {
         track.setBufferSizeInFrames(maxOf(burst * 2, Protocol.FRAMES_PER_PACKET * 2))
         return track
     }
+
+    private fun framesToUs(frames: Long) = frames * 1_000_000 / Protocol.SAMPLE_RATE
 
     companion object {
         private const val TYPE_BUILTIN_SPEAKER_SAFE = 24 // has a name only from Android 11 on

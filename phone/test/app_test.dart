@@ -45,11 +45,13 @@ class FakeSpeaker implements Speaker {
   Future<bool> connectsItself() async => false;
   @override
   Future<void> setConnectsItself(bool on) async => calls.add('by itself $on');
-  Sound current = (volume: 60, bass: 0, treble: 0, canGoLouder: true);
+  Sound current = (volume: 60, bass: 0, treble: 0, canGoLouder: true, earlierMs: 0);
   @override
   Future<Sound> sound() async => current;
   @override
   Future<void> setVolume(int percent) async => calls.add('volume $percent');
+  @override
+  Future<void> setEarlier(int ms) async => calls.add('earlier $ms');
   @override
   Future<void> setTone({required int bass, required int treble}) async => calls.add('tone $bass $treble');
   @override
@@ -205,6 +207,20 @@ void main() {
     expect(speaker.calls.last, 'disconnect');
   });
 
+  testWidgets('two phones', (tester) async {
+    final speaker = FakeSpeaker(first: const SpeakerState(phase: Phase.connected, laptop: 'VIGNESH', buttonsWork: true, part: Part.left));
+    await show(tester, speaker);
+    expect(find.text('Playing the left side from'), findsOneWidget);
+    await tester.tap(find.text('Sound'));
+    for (var i = 0; i < 12; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    await tester.drag(find.byType(Slider).at(3), const Offset(60, 0));
+    expect(speaker.calls.last, startsWith('earlier '));
+    await tester.pump();
+    await shoot(tester, 'phone-timing');
+  });
+
   testWidgets('sound settings', (tester) async {
     final speaker = FakeSpeaker(first: connected);
     await show(tester, speaker);
@@ -224,14 +240,14 @@ void main() {
     final volume = int.parse(speaker.calls.lastWhere((call) => call.startsWith('volume')).split(' ')[1]);
     expect(volume, greaterThan(100));
 
-    speaker.current = (volume: 140, bass: 5, treble: -2, canGoLouder: true);
+    speaker.current = (volume: 140, bass: 5, treble: -2, canGoLouder: true, earlierMs: 0);
     await settle();
     expect(find.text('140 %'), findsOneWidget);
     expect(find.text('+5'), findsOneWidget);
     await shoot(tester, 'phone-sound');
 
     // Headphones are plugged in.
-    speaker.current = (volume: 100, bass: 5, treble: -2, canGoLouder: false);
+    speaker.current = (volume: 100, bass: 5, treble: -2, canGoLouder: false, earlierMs: 0);
     await settle();
     expect(tester.widget<Slider>(find.byType(Slider).at(0)).max, 100);
 
@@ -260,7 +276,7 @@ void main() {
       MockStreamHandler.inline(
         onListen: (_, events) {
           for (final name in ['LAPTOP_QUIT', 'LAPTOP_DISCONNECTED', 'ANOTHER_PHONE', 'REMOVED', 'UNKNOWN_KEY', 'LAPTOP_IS_NEWER', 'LAPTOP_IS_OLDER', 'NOT_FOUND']) {
-            events.success({'phase': 'OFF', 'laptop': 'X', 'held': false, 'problem': name, 'buttonsWork': false});
+            events.success({'phase': 'OFF', 'laptop': 'X', 'held': false, 'problem': name, 'buttonsWork': false, 'part': 'BOTH'});
           }
           events.endOfStream();
         },

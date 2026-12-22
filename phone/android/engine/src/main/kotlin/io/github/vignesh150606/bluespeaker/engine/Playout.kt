@@ -1,5 +1,6 @@
 package io.github.vignesh150606.bluespeaker.engine
 
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sqrt
@@ -51,9 +52,26 @@ class Playout(mode: Mode = Mode.VIDEO) {
     private var previous = SILENCE
     private var missedInRow = 0
 
+    // Used only while two phones play together.
+    private var hearing: Long? = null // when the next packet taken from the buffer will be heard
+    private var late = 0.0
+    private var farOff = 0
+
     private val resampler = Resampler(::nextPacket)
 
     val tone = Tone()
+
+    /**
+     * When packet 0 is due to be heard, in microseconds by the phone's clock, or null when this
+     * phone plays alone. Set while two phones play as left and right.
+     */
+    @Volatile var due: Long? = null
+    /** Moves this phone's sound earlier (or later, if negative), for speakers with a delay Android does not know. */
+    @Volatile var earlierMs = 0
+    /** How long the phone itself takes, from [read] to the ear. */
+    @Volatile private var outputMs = 100
+    /** The delay this phone needs between the laptop capturing a sound and the phone playing it. */
+    val neededMs: Int get() = targetMs + outputMs + max(0, earlierMs)
 
     /** Packets that never arrived and were covered up. */
     @Volatile var lost = 0L; private set
@@ -79,6 +97,7 @@ class Playout(mode: Mode = Mode.VIDEO) {
         soundStopped = true
         ranDry = false
         jumped = true
+        due = null
     }
 
     /** @param pcm one packet of stereo samples, or an empty array for silence. */
@@ -129,10 +148,23 @@ class Playout(mode: Mode = Mode.VIDEO) {
         return result
     }
 
-    /** Fills [out] with sound, or silence if there is none. Never blocks for long. */
+    /**
+     * Fills [out] with sound, or silence if there is none. Never blocks for long.
+     *
+     * @param heardAt when the start of [out] will be heard, in microseconds by the phone's clock,
+     *   or null if Android cannot tell yet. Needed to play in step with another phone.
+     */
     @Synchronized
-    fun read(out: ShortArray) {
-        resampler.read(out, ratio())
+    fun read(out: ShortArray, now: Long = 0, heardAt: Long? = null) {
+        if (heardAt != null) outputMs = ((heardAt - now) / 1000).toInt().coerceIn(0, 1000)
+        val schedule = due
+        if (schedule != null && heardAt != null) {
+            hearing = heardAt + earlierMs * 1000 + toUs(resampler.held)
+            resampler.read(out, ratioOnTime(schedule))
+        } else {
+            hearing = null
+            resampler.read(out, ratio())
+        }
         tone.process(out)
         var sum = 0.0
         for (s in out) sum += s.toDouble() * s
@@ -152,11 +184,55 @@ class Playout(mode: Mode = Mode.VIDEO) {
         return 1 + (error * 2e-6).coerceIn(-MAX_SPEED_CHANGE, MAX_SPEED_CHANGE)
     }
 
+    /** Speed that keeps the sound on schedule while two phones play together. */
+    private fun ratioOnTime(schedule: Long): Double {
+        val buffered = (end - next) * Protocol.FRAMES_PER_PACKET + resampler.held
+        bufferedMs = (buffered / FRAMES_PER_MS).toInt()
+        if (!playing) return 1.0
+        val lateNow = (hearing!! - schedule - next * US_PER_PACKET).toDouble()
+        late += (lateNow - late) * 0.05
+        // Far off, for example after a stall. Bending the speed would take too long, so start again.
+        farOff = if (abs(lateNow) > FAR_OFF_US) farOff + 1 else 0
+        if (farOff > 10) {
+            playing = false
+            jumped = true
+        }
+        return 1 + (late * 1e-6).coerceIn(-MAX_SPEED_CHANGE, MAX_SPEED_CHANGE)
+    }
+
+    /** Starts exactly when the sound is due, even in the middle of a packet. */
+    private fun startOnTime(schedule: Long): ShortArray? {
+        val frame = (hearing!! - schedule) * FRAMES_PER_MS / 1000
+        val wanted = Math.floorDiv(frame, Protocol.FRAMES_PER_PACKET.toLong())
+        if (wanted < next || wanted >= end) return null
+        skipTo(wanted)
+        val packet = packets[(next % RING).toInt()] ?: return null
+        playing = true
+        jumped = true
+        late = 0.0
+        farOff = 0
+        clear(next++)
+        previous = packet
+        missedInRow = 0
+        val skip = Math.floorMod(frame, Protocol.FRAMES_PER_PACKET.toLong()).toInt().coerceAtMost(Protocol.FRAMES_PER_PACKET - SMOOTH_FRAMES)
+        return smooth(packet.copyOfRange(skip * 2, packet.size))
+    }
+
     private fun nextPacket(): ShortArray {
+        val packet = choosePacket()
+        hearing = hearing?.plus(toUs(packet.size / 2.0))
+        return packet
+    }
+
+    private fun toUs(frames: Double) = (frames * 1000 / FRAMES_PER_MS).toLong()
+
+    private fun choosePacket(): ShortArray {
         played++
+        val schedule = due.takeIf { hearing != null }
         val waiting = (end - next).toInt()
         val target = targetMs / Protocol.MS_PER_PACKET
 
+        if (!playing && schedule != null) return startOnTime(schedule) ?: smooth(SILENCE)
         if (!playing) {
             // A sound shorter than the buffer would otherwise never start.
             val ready = waiting >= target || (soundStopped && waiting > 0)
@@ -175,7 +251,7 @@ class Playout(mode: Mode = Mode.VIDEO) {
             return smooth(SILENCE)
         }
 
-        catchUp(waiting, target)
+        if (schedule == null) catchUp(waiting, target)
         val slot = (next % RING).toInt()
         val packet = packets[slot]
         clear(next)
@@ -268,6 +344,8 @@ class Playout(mode: Mode = Mode.VIDEO) {
         const val RING = 512 // about 2.5 seconds
         const val MAX_EXTRA_MS = 200
         const val SMOOTH_FRAMES = 48
+        const val US_PER_PACKET = Protocol.MS_PER_PACKET * 1000L
+        const val FAR_OFF_US = 15_000
         const val FRAMES_PER_MS = Protocol.SAMPLE_RATE / 1000
         const val MAX_SPEED_CHANGE = 0.004 // 0.4%, too little to hear
         val SILENCE = ShortArray(Protocol.SAMPLES_PER_PACKET)

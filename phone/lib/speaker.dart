@@ -10,19 +10,22 @@ enum PairResult { ok, notOurs, newerVersion }
 
 typedef Laptop = ({String id, String name});
 
+/// What this phone plays: everything, or one side while two phones play together.
+enum Part { both, left, right }
+
 /// Buttons that control what the laptop plays.
 enum MediaButton { playPause, next, previous }
 
 /// Volume in percent, where above 100 is extra loudness that only the phone's own speaker
-/// gets, and bass and treble in decibels.
-typedef Sound = ({int volume, int bass, int treble, bool canGoLouder});
+/// gets, bass and treble in decibels, and how much earlier to play next to a second phone.
+typedef Sound = ({int volume, int bass, int treble, bool canGoLouder, int earlierMs});
 
 /// Loudness from 0 to 1, delay behind the laptop, how often the sound has stopped, and
 /// whether the laptop has made any sound just now.
 typedef Meter = ({double level, int delayMs, int interruptions, bool sounding});
 
 class SpeakerState {
-  const SpeakerState({this.phase = Phase.off, this.laptop = '', this.held = false, this.problem, this.buttonsWork = false});
+  const SpeakerState({this.phase = Phase.off, this.laptop = '', this.held = false, this.problem, this.buttonsWork = false, this.part = Part.both});
 
   final Phase phase;
   final String laptop;
@@ -33,6 +36,7 @@ class SpeakerState {
 
   /// Whether the laptop follows [MediaButton]s. Older laptop apps do not.
   final bool buttonsWork;
+  final Part part;
 }
 
 /// Talks to the Kotlin side, which does all the real work.
@@ -49,6 +53,7 @@ class Speaker {
       held: map['held'] as bool,
       problem: _parse(Problem.values, map['problem'] as String?),
       buttonsWork: map['buttonsWork'] as bool,
+      part: _parse(Part.values, map['part'] as String)!,
     );
   });
 
@@ -75,12 +80,13 @@ class Speaker {
 
   Future<Sound> sound() async {
     final list = (await _calls.invokeListMethod<Object?>('sound'))!;
-    return (volume: list[0] as int, bass: list[1] as int, treble: list[2] as int, canGoLouder: list[3] as bool);
+    return (volume: list[0] as int, bass: list[1] as int, treble: list[2] as int, canGoLouder: list[3] as bool, earlierMs: list[4] as int);
   }
 
   Future<void> setVolume(int percent) => _calls.invokeMethod('setVolume', percent);
   Future<void> setTone({required int bass, required int treble}) => _calls.invokeMethod('setTone', [bass, treble]);
 
+  Future<void> setEarlier(int ms) => _calls.invokeMethod('setEarlier', ms);
   Future<bool> connectsItself() async => (await _calls.invokeMethod<bool>('connectsItself'))!;
   Future<void> setConnectsItself(bool on) => _calls.invokeMethod('setConnectsItself', on);
 

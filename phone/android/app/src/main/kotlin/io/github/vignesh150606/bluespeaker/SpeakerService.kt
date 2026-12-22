@@ -28,6 +28,7 @@ import android.provider.Settings
 import io.github.vignesh150606.bluespeaker.Speaker.Phase
 import io.github.vignesh150606.bluespeaker.engine.Laptop
 import io.github.vignesh150606.bluespeaker.engine.MediaButton
+import io.github.vignesh150606.bluespeaker.engine.Part
 import io.github.vignesh150606.bluespeaker.engine.SpeakerClient
 import io.github.vignesh150606.bluespeaker.engine.SpeakerListener
 import io.github.vignesh150606.bluespeaker.engine.StopReason
@@ -131,9 +132,11 @@ class SpeakerService : Service() {
 
             override fun onButtonsWork(work: Boolean) = ifCurrent { Speaker.update { it.copy(buttonsWork = work) } }
 
+            override fun onPart(part: Part) = ifCurrent { Speaker.update { it.copy(part = part) } }
+
             override fun onWaiting() = ifCurrent {
                 rest()
-                Speaker.update { it.copy(phase = Phase.WAITING, held = false, problem = null, buttonsWork = false) }
+                Speaker.update { it.copy(phase = Phase.WAITING, held = false, problem = null, buttonsWork = false, part = Part.BOTH) }
                 show("Waiting for ${Speaker.state.laptop}")
             }
 

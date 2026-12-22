@@ -44,12 +44,15 @@
         <StackPanel x:Name="PlayingPanel" Visibility="Collapsed">
           <StackPanel Orientation="Horizontal">
             <Ellipse Width="12" Height="12" Fill="{StaticResource LampBrush}" VerticalAlignment="Center"/>
-            <TextBlock Style="{StaticResource Body}" Margin="10,0,0,0" Text="Playing on"/>
+            <TextBlock x:Name="PlayingOn" Style="{StaticResource Body}" Margin="10,0,0,0"/>
           </StackPanel>
           <TextBlock x:Name="PhoneName" Style="{StaticResource Title}" Margin="0,4,0,0"
                      AutomationProperties.LiveSetting="Polite"/>
-          <TextBlock Style="{StaticResource Body}" Margin="0,10,0,0"
-                     Text="You can minimise this window, but keep it open."/>
+          <StackPanel x:Name="SecondPhone" Visibility="Collapsed">
+            <TextBlock Style="{StaticResource Body}" Margin="0,14,0,0" Text="Right side"/>
+            <TextBlock x:Name="SecondPhoneName" Style="{StaticResource Title}" Margin="0,4,0,0" AutomationProperties.LiveSetting="Polite"/>
+          </StackPanel>
+          <TextBlock x:Name="PlayingText" Style="{StaticResource Body}" Margin="0,10,0,0"/>
           <DockPanel x:Name="VolumeRow" Margin="0,20,0,0">
             <TextBlock Style="{StaticResource Body}" Text="Phone volume" Foreground="{StaticResource PaperBrush}" VerticalAlignment="Center"/>
             <TextBlock x:Name="VolumeText" DockPanel.Dock="Right" Style="{StaticResource Body}" Width="46" TextAlignment="Right" VerticalAlignment="Center"/>
@@ -62,11 +65,16 @@
             <ComboBox x:Name="SoundFrom" Style="{StaticResource Choice}" Margin="14,0,0,0" DisplayMemberPath="Name"
                       DropDownOpened="OnSoundFromOpened" SelectionChanged="OnSoundFrom" AutomationProperties.Name="Sound from"/>
           </DockPanel>
-          <Button Style="{StaticResource MainButton}" Content="Disconnect" HorizontalAlignment="Left" Margin="0,22,0,0" Click="OnDisconnect"/>
+          <StackPanel Orientation="Horizontal" Margin="0,22,0,0">
+            <Button Style="{StaticResource MainButton}" Content="Disconnect" Click="OnDisconnect"/>
+            <Button x:Name="Swap" Style="{StaticResource MainButton}" Content="Swap sides" Margin="10,0,0,0" Click="OnSwap"/>
+          </StackPanel>
         </StackPanel>
 
         <CheckBox x:Name="MuteSwitch" Style="{StaticResource Switch}" Margin="0,26,0,0"
                   Content="Mute this laptop while the phone plays"/>
+        <CheckBox x:Name="TwoPhonesSwitch" Style="{StaticResource Switch}" Margin="0,14,0,0"
+                  Content="Use two phones, left and right"/>
         <CheckBox x:Name="AutostartSwitch" Style="{StaticResource Switch}" Margin="0,14,0,0"
                   Content="Start with Windows"/>
         <TextBlock x:Name="Problem" Style="{StaticResource Body}" Margin="0,18,0,0" Visibility="Collapsed"
