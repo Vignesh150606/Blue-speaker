@@ -7,6 +7,7 @@ import android.os.Handler
 import android.os.Looper
 import io.github.vignesh150606.bluespeaker.engine.Mode
 import io.github.vignesh150606.bluespeaker.engine.Part
+import io.github.vignesh150606.bluespeaker.engine.Player
 import io.github.vignesh150606.bluespeaker.engine.Playout
 
 /** What the speaker is doing. Shared by the service, which changes it, and the screen, which shows it. */
@@ -24,6 +25,8 @@ object Speaker {
         val buttonsWork: Boolean = false,
         /** Which side this phone plays, while two play together. */
         val part: Part = Part.BOTH,
+        /** What the laptop's player does, or null if the laptop does not know. */
+        val player: Player? = null,
     )
 
     private val main = Handler(Looper.getMainLooper())
@@ -54,8 +57,8 @@ object Speaker {
     /** Called on the main thread. */
     var onChange: ((State) -> Unit)? = null
 
-    /** The laptop has made sound in the last moment. The closest thing to knowing whether it plays. */
-    val sounding: Boolean get() = output?.sounding == true
+    /** Whether to show pause instead of play. If the laptop does not know, sound is the closest thing. */
+    val playing: Boolean get() = !state.held && (state.player?.playing ?: (output?.sounding == true))
 
     var state = State()
         private set

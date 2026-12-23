@@ -39,6 +39,7 @@ fun main(args: Array<String>) {
         override fun onConnected(laptopName: String, address: InetSocketAddress) = say("connected to $laptopName at $address")
         override fun onButtonsWork(work: Boolean) = say("buttons work: $work")
         override fun onPart(part: Part) = say("part: $part")
+        override fun onPlayer(player: Player?) = say("player: $player")
         override fun onWaiting() = say("waiting")
         override fun onStopped(reason: StopReason) = say("stopped: $reason")
     }

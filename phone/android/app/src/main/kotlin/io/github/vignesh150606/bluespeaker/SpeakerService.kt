@@ -29,6 +29,7 @@ import io.github.vignesh150606.bluespeaker.Speaker.Phase
 import io.github.vignesh150606.bluespeaker.engine.Laptop
 import io.github.vignesh150606.bluespeaker.engine.MediaButton
 import io.github.vignesh150606.bluespeaker.engine.Part
+import io.github.vignesh150606.bluespeaker.engine.Player
 import io.github.vignesh150606.bluespeaker.engine.SpeakerClient
 import io.github.vignesh150606.bluespeaker.engine.SpeakerListener
 import io.github.vignesh150606.bluespeaker.engine.StopReason
@@ -132,11 +133,16 @@ class SpeakerService : Service() {
 
             override fun onButtonsWork(work: Boolean) = ifCurrent { Speaker.update { it.copy(buttonsWork = work) } }
 
+            override fun onPlayer(player: Player?) = ifCurrent {
+                Speaker.update { it.copy(player = player) }
+                main.post(watchSound) // now, not at its next turn
+            }
+
             override fun onPart(part: Part) = ifCurrent { Speaker.update { it.copy(part = part) } }
 
             override fun onWaiting() = ifCurrent {
                 rest()
-                Speaker.update { it.copy(phase = Phase.WAITING, held = false, problem = null, buttonsWork = false, part = Part.BOTH) }
+                Speaker.update { it.copy(phase = Phase.WAITING, held = false, problem = null, buttonsWork = false, part = Part.BOTH, player = null) }
                 show("Waiting for ${Speaker.state.laptop}")
             }
 
@@ -202,14 +208,16 @@ class SpeakerService : Service() {
     private fun show(text: String) {
         shown = text
         // Android 13 and later draw the buttons from this. Earlier ones use the notification's own.
-        val playing = Speaker.sounding && !Speaker.state.held
+        val playing = Speaker.playing
+        val next = Speaker.state.player?.hasNext ?: true
+        val previous = Speaker.state.player?.hasPrevious ?: true
         val state = PlaybackState.Builder()
             .setState(if (playing) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED, PlaybackState.PLAYBACK_POSITION_UNKNOWN, 1f)
             .addCustomAction(ACTION_STOP, "Disconnect", R.drawable.ic_disconnect)
         val buttons = Speaker.state.buttonsWork
         if (buttons) state.setActions(
             PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE or
-                PlaybackState.ACTION_SKIP_TO_NEXT or PlaybackState.ACTION_SKIP_TO_PREVIOUS,
+                (if (next) PlaybackState.ACTION_SKIP_TO_NEXT else 0L) or (if (previous) PlaybackState.ACTION_SKIP_TO_PREVIOUS else 0L),
         )
         session.setPlaybackState(state.build())
         session.setMetadata(MediaMetadata.Builder().putString(MediaMetadata.METADATA_KEY_TITLE, text).build())
@@ -222,13 +230,14 @@ class SpeakerService : Service() {
             .setContentIntent(open)
             .setOngoing(true)
         if (buttons) {
-            notification.addAction(action(R.drawable.ic_previous, "Previous", MediaButton.PREVIOUS.name))
+            if (previous) notification.addAction(action(R.drawable.ic_previous, "Previous", MediaButton.PREVIOUS.name))
             notification.addAction(action(if (playing) R.drawable.ic_pause else R.drawable.ic_play, "Play or pause", MediaButton.PLAY_PAUSE.name))
-            notification.addAction(action(R.drawable.ic_next, "Next", MediaButton.NEXT.name))
+            if (next) notification.addAction(action(R.drawable.ic_next, "Next", MediaButton.NEXT.name))
         }
         notification.addAction(action(R.drawable.ic_disconnect, "Disconnect", ACTION_STOP))
         val style = Notification.MediaStyle().setMediaSession(session.sessionToken)
-        notification.setStyle(if (buttons) style.setShowActionsInCompactView(0, 1, 2) else style.setShowActionsInCompactView(0))
+        val shownSmall = if (buttons) listOf(previous, true, next).count { it } else 1
+        notification.setStyle(style.setShowActionsInCompactView(*IntArray(shownSmall) { it }))
         if (Build.VERSION.SDK_INT >= 29) {
             startForeground(1, notification.build(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
         } else {
@@ -245,9 +254,10 @@ class SpeakerService : Service() {
     private val watchSound = object : Runnable {
         private var last = ""
         override fun run() {
-            val now = "${Speaker.sounding} ${Speaker.state.held} ${Speaker.state.buttonsWork}"
+            val now = "${Speaker.playing} ${Speaker.state.player} ${Speaker.state.buttonsWork}"
             if (now != last && client != null) show(shown)
             last = now
+            main.removeCallbacks(this) // so that asking for it early does not start a second round
             main.postDelayed(this, 500)
         }
     }

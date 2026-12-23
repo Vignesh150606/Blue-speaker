@@ -336,6 +336,20 @@ public sealed class ServerTests : IDisposable
         Assert.Equal([MediaButton.Next, MediaButton.Next, MediaButton.PlayPause], pressed);
     }
 
+    [Fact]
+    public void ThePhoneLearnsWhatThePlayerDoes()
+    {
+        using FakePhone phone = Connected();
+        byte Player() { phone.Ping(); return phone.Wait(Protocol.Status, last: true)!.Value.Body[41]; }
+        Assert.Equal(0, Player());
+        _server.Player = new PlayerState(Playing: true, HasNext: false, HasPrevious: false);
+        Assert.Equal(1 | 2, Player());
+        _server.Player = new PlayerState(Playing: false, HasNext: true, HasPrevious: true);
+        Assert.Equal(1 | 4 | 8, Player());
+        _server.Player = null;
+        Assert.Equal(0, Player());
+    }
+
     /// <summary>What a current phone app adds to PING: volume, last request, press number, button, needed delay.</summary>
     static byte[] Current(byte needed) => [50, 0, 0, 0, 0, needed];
 

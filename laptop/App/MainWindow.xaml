@@ -2,7 +2,7 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:local="clr-namespace:BlueSpeaker.App"
-        Title="Blue Speaker" Icon="icon.ico" Width="900" Height="560" MinWidth="760" MinHeight="500"
+        Title="Blue Speaker" Icon="icon.ico" Width="900" Height="560" MinWidth="820" MinHeight="550"
         Background="{StaticResource GrilleBrush}" FontFamily="{StaticResource TextFont}"
         WindowStartupLocation="CenterScreen" UseLayoutRounding="True" TextOptions.TextFormattingMode="Ideal">
   <Grid Margin="36,32">
@@ -16,7 +16,35 @@
             HorizontalAlignment="Center" VerticalAlignment="Center">
       <local:HoleCode x:Name="Code" AutomationProperties.Name="Pairing code for the Blue Speaker phone app"/>
     </Border>
-    <local:Grille x:Name="Grille" Visibility="Collapsed"/>
+    <Grid x:Name="Speaker" Visibility="Collapsed">
+      <Grid.RowDefinitions>
+        <RowDefinition/>
+        <RowDefinition Height="Auto"/>
+      </Grid.RowDefinitions>
+      <local:Grille x:Name="Grille"/>
+      <!-- Each phone's name stands under its half of the speaker. -->
+      <Grid x:Name="Sides" Grid.Row="1" Margin="0,20,0,0" Visibility="Collapsed">
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition/>
+          <ColumnDefinition Width="16"/>
+          <ColumnDefinition/>
+        </Grid.ColumnDefinitions>
+        <Grid.RowDefinitions>
+          <RowDefinition/>
+          <RowDefinition/>
+        </Grid.RowDefinitions>
+        <StackPanel>
+          <TextBlock Style="{StaticResource Body}" Text="Left" HorizontalAlignment="Center"/>
+          <TextBlock x:Name="LeftName" Style="{StaticResource SideName}"/>
+        </StackPanel>
+        <Button Grid.Row="1" Grid.ColumnSpan="3" Style="{StaticResource DarkButton}" Content="Swap sides" Padding="16,9" Margin="0,12,0,0"
+                HorizontalAlignment="Center" VerticalAlignment="Center" Click="OnSwap"/>
+        <StackPanel Grid.Column="2">
+          <TextBlock Style="{StaticResource Body}" Text="Right" HorizontalAlignment="Center"/>
+          <TextBlock x:Name="RightName" Style="{StaticResource SideName}"/>
+        </StackPanel>
+      </Grid>
+    </Grid>
 
     <ScrollViewer Grid.Column="2" VerticalScrollBarVisibility="Auto" VerticalAlignment="Center" Focusable="False">
       <StackPanel>
@@ -43,15 +71,11 @@
 
         <StackPanel x:Name="PlayingPanel" Visibility="Collapsed">
           <StackPanel Orientation="Horizontal">
-            <Ellipse Width="12" Height="12" Fill="{StaticResource LampBrush}" VerticalAlignment="Center"/>
+            <Ellipse x:Name="Lamp" Width="12" Height="12" Fill="{StaticResource LampBrush}" VerticalAlignment="Center"/>
             <TextBlock x:Name="PlayingOn" Style="{StaticResource Body}" Margin="10,0,0,0"/>
           </StackPanel>
           <TextBlock x:Name="PhoneName" Style="{StaticResource Title}" Margin="0,4,0,0"
                      AutomationProperties.LiveSetting="Polite"/>
-          <StackPanel x:Name="SecondPhone" Visibility="Collapsed">
-            <TextBlock Style="{StaticResource Body}" Margin="0,14,0,0" Text="Right side"/>
-            <TextBlock x:Name="SecondPhoneName" Style="{StaticResource Title}" Margin="0,4,0,0" AutomationProperties.LiveSetting="Polite"/>
-          </StackPanel>
           <TextBlock x:Name="PlayingText" Style="{StaticResource Body}" Margin="0,10,0,0"/>
           <DockPanel x:Name="VolumeRow" Margin="0,20,0,0">
             <TextBlock Style="{StaticResource Body}" Text="Phone volume" Foreground="{StaticResource PaperBrush}" VerticalAlignment="Center"/>
@@ -65,10 +89,8 @@
             <ComboBox x:Name="SoundFrom" Style="{StaticResource Choice}" Margin="14,0,0,0" DisplayMemberPath="Name"
                       DropDownOpened="OnSoundFromOpened" SelectionChanged="OnSoundFrom" AutomationProperties.Name="Sound from"/>
           </DockPanel>
-          <StackPanel Orientation="Horizontal" Margin="0,22,0,0">
-            <Button Style="{StaticResource MainButton}" Content="Disconnect" Click="OnDisconnect"/>
-            <Button x:Name="Swap" Style="{StaticResource MainButton}" Content="Swap sides" Margin="10,0,0,0" Click="OnSwap"/>
-          </StackPanel>
+          <Button x:Name="Disconnect" Style="{StaticResource DarkButton}" Content="Disconnect" HorizontalAlignment="Left"
+                  Margin="0,22,0,0" Click="OnDisconnect"/>
         </StackPanel>
 
         <CheckBox x:Name="MuteSwitch" Style="{StaticResource Switch}" Margin="0,26,0,0"

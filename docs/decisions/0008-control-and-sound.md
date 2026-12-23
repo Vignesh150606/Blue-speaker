@@ -5,8 +5,10 @@ Status: accepted, 2026-12-22
 ## Decision
 
 - **Play, pause and next press the laptop's own media keys.** Nearly every player and
-  browser listens to them. The phone cannot know whether the laptop is playing, so the
-  picture on the button follows the sound.
+  browser listens to them. Windows knows whether the player is playing and whether it has
+  something to skip to, so the laptop tells the phone, which shows the right picture and turns
+  off a button that would do nothing. Without that knowledge, the picture follows the sound.
+  (Changed in 0.3.1: version 0.3.0 always followed the sound, and was wrong in quiet parts.)
 - **Volume goes to 200 %.** Up to 100 is Android's own volume. Above that the phone makes the
   sound itself louder, by up to 10 dB, which sounds about twice as loud. A limiter looks
   1.3 ms ahead and turns peaks down before they would distort.
@@ -25,7 +27,6 @@ Status: accepted, 2026-12-22
 
 | Option | Why not | What would change our mind |
 |---|---|---|
-| Windows' media session API, which knows what is playing | Needs a much larger build for a title and a better play button | Showing the song's name on the phone |
 | Android's own loudness and equalizer effects | They differ between phones, can add delay, and cannot be tested without a phone | Nothing |
 | Waking the phone up to connect | Android stops apps from doing this, and it costs battery | A Bluetooth signal from the laptop |
 

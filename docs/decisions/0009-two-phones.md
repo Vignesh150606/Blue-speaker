@@ -1,6 +1,6 @@
 # 9. Two phones, left and right
 
-Status: accepted, 2026-12-22. Tried with simulated phones only.
+Status: accepted, 2026-12-22. Measured with simulated phones, and heard on two real ones.
 
 ## The problem
 
@@ -20,6 +20,9 @@ in the Wi-Fi.
 3. Android reports when a sample really leaves the speaker. The phone starts exactly on time,
    then plays up to 0.4 % faster or slower to stay there. That is too little to hear.
 4. The laptop sends each phone its own side, so the phones need no setting.
+
+Each phone shows its half of one round speaker, cut at the inner edge, so that two phones side
+by side look like what they are: one speaker in two parts. The laptop shows the same two halves.
 
 It is off by default. With it off, a second phone takes over from the first, as before.
 

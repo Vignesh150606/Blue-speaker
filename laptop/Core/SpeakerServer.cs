@@ -54,8 +54,8 @@ public sealed class SpeakerServer : IDisposable
     public event Action<IReadOnlyList<PairedPhone>>? PhonesChanged;
     /// <summary>The pairing code was used up. Show a new one.</summary>
     public event Action? PairingCodeChanged;
-    /// <summary>Loudness of each block sent, from 0 to 1.</summary>
-    public event Action<float>? Level;
+    /// <summary>Loudness of the left and right side of each block sent, from 0 to 1.</summary>
+    public event Action<float, float>? Level;
     /// <summary>Someone used the volume buttons on the phone.</summary>
     public event Action<int>? VolumeChanged;
     /// <summary>Someone pressed play, next or previous on the phone.</summary>
@@ -113,7 +113,23 @@ public sealed class SpeakerServer : IDisposable
             foreach (PhoneSession session in _playing)
             {
                 if (session.Volume is { } volume) session.AskForVolume(volume + now - before);
-                session.SendStatus(_idle, Due());
+                session.SendStatus(_idle, Due(), _player);
+            }
+        }
+    }
+
+    PlayerState? _player;
+
+    /// <summary>Tells the phones what the laptop's player does. Null if that is not known.</summary>
+    public PlayerState? Player
+    {
+        set
+        {
+            lock (_gate)
+            {
+                if (_closing || _player == value) return;
+                _player = value;
+                SendStatuses();
             }
         }
     }
@@ -198,7 +214,7 @@ public sealed class SpeakerServer : IDisposable
     void SendStatuses()
     {
         long due = Due();
-        foreach (PhoneSession session in _playing) session.SendStatus(_idle, due);
+        foreach (PhoneSession session in _playing) session.SendStatus(_idle, due, _player);
     }
 
     // ---- Playing in step ----
@@ -269,7 +285,7 @@ public sealed class SpeakerServer : IDisposable
         FollowSoundCard(resumed);
         foreach (PhoneSession session in _playing) session.SendAudio(silent ? [] : Side(session.Part));
         _blocks++;
-        if (_playing.Count > 0) Level?.Invoke(silent ? 0 : Loudness(_block));
+        if (_playing.Count > 0) Level?.Invoke(silent ? 0 : Loudness(_block, 0), silent ? 0 : Loudness(_block, 1));
     }
 
     /// <summary>The block as it is, or one of its two sides on both channels.</summary>
@@ -287,15 +303,15 @@ public sealed class SpeakerServer : IDisposable
         if (_idle) return;
         _idle = true;
         SendStatuses(); // at once, so the phone knows the sound ended and packets were not lost
-        Level?.Invoke(0);
+        Level?.Invoke(0, 0);
     }
 
-    static float Loudness(byte[] block)
+    static float Loudness(byte[] block, int side)
     {
         double sum = 0;
         ReadOnlySpan<short> samples = System.Runtime.InteropServices.MemoryMarshal.Cast<byte, short>(block);
-        foreach (short s in samples) sum += (double)s * s;
-        return (float)(Math.Sqrt(sum / samples.Length) / 32768);
+        for (int i = side; i < samples.Length; i += 2) sum += (double)samples[i] * samples[i];
+        return (float)(Math.Sqrt(sum / (samples.Length / 2)) / 32768);
     }
 
     // ---- Timed work ----
@@ -443,7 +459,7 @@ public sealed class SpeakerServer : IDisposable
                 byte type = session.Receive(packet, from);
                 if (session.Volume != before) volume = session.Volume;
                 button = session.TakePress();
-                if (type == Protocol.Ping) session.SendStatus(_idle, Due());
+                if (type == Protocol.Ping) session.SendStatus(_idle, Due(), _player);
                 if (type == Protocol.PhoneBye)
                 {
                     Remove(session, null);

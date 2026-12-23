@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Net.NetworkInformation;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Media;
 using BlueSpeaker.Core;
 
 namespace BlueSpeaker.App;
@@ -17,13 +18,16 @@ public partial class MainWindow : Window
     const int VolumeStep = 7;
 
     readonly LaptopMute _mute;
+    readonly PlayerWatch _player;
     readonly VolumeKeys _keys;
     int _volumeBeforeMute;
     static readonly SoundApp AllApps = new("", "All apps");
     bool _listingApps;
     bool _showingVolume;
     string? _captureProblem;
-    volatile float _level;
+    volatile float _left, _right;
+    /// <summary>What the laptop's player does, or null if it does not say.</summary>
+    PlayerState? _playerState;
 
     public MainWindow(Settings settings)
     {
@@ -36,13 +40,13 @@ public partial class MainWindow : Window
         _keys = new VolumeKeys(this);
         _keys.StepPressed += direction => ChangeVolume(volume => StepVolume(volume, direction));
         _keys.MutePressed += () => ChangeVolume(ToggleMute);
-        Grille.Level = () => _level;
+        Grille.Level = () => (_left, _right);
 
         var source = _source = new LoopbackSource { Program = settings.SoundFrom?.Program };
         ListApps([]);
         source.ProblemChanged += problem => OnUi(() => { _captureProblem = problem; Refresh(); });
         _server = new SpeakerServer(new ServerOptions(settings.LaptopId, Environment.MachineName), source, settings.Phones) { TwoPhones = settings.TwoPhones };
-        _server.Level += level => _level = level;
+        _server.Level += (left, right) => { _left = left; _right = right; };
         _server.PlayingChanged += () => OnUi(Refresh);
         _server.VolumeChanged += _ => OnUi(ShowVolume);
         _server.ButtonPressed += MediaKeys.Press;
@@ -53,6 +57,16 @@ public partial class MainWindow : Window
 
         settings.Save(); // keeps the laptop's id from the very first start
         _server.Start();
+        _player = new PlayerWatch(state =>
+        {
+            _server.Player = state;
+            OnUi(() =>
+            {
+                if (state == _playerState) return;
+                _playerState = state;
+                Refresh();
+            });
+        });
         Refresh();
 
         OnSwitch(MuteSwitch, on => { settings.MuteLaptop = on; settings.Save(); Refresh(); });
@@ -71,15 +85,20 @@ public partial class MainWindow : Window
         WaitingPanel.Visibility = playing ? Visibility.Collapsed : Visibility.Visible;
         PlayingPanel.Visibility = playing ? Visibility.Visible : Visibility.Collapsed;
         CodePlate.Visibility = playing && !wantsSecond ? Visibility.Collapsed : Visibility.Visible;
-        Grille.Visibility = playing && !wantsSecond ? Visibility.Visible : Visibility.Collapsed;
-        SecondPhone.Visibility = Swap.Visibility = both ? Visibility.Visible : Visibility.Collapsed;
-        PlayingOn.Text = both ? "Left side" : "Playing on";
-        SecondPhoneName.Text = both ? phonesPlaying[1].Name : "";
+        Speaker.Visibility = playing && !wantsSecond ? Visibility.Visible : Visibility.Collapsed;
+        Sides.Visibility = both ? Visibility.Visible : Visibility.Collapsed;
+        Grille.Split = both;
+        bool quiet = _playerState is { Playing: false };
+        Grille.Asleep = quiet;
+        Lamp.Fill = (Brush)FindResource(quiet ? "HoleBrush" : "LampBrush");
+        PlayingOn.Text = quiet ? "Ready to play on" : "Playing on";
+        LeftName.Text = both ? phonesPlaying[0].Name : "";
+        RightName.Text = both ? phonesPlaying[1].Name : "";
         PlayingText.Text = !wantsSecond ? "You can minimise this window, but keep it open."
             : phonesPlaying[0].CanShare ? "Now connect the second phone. If it is new here, scan the code with it. Until then this one plays both sides."
             : "Its Blue Speaker app is too old to play together with a second phone. Get the update from " + Website + ".";
         AutostartSwitch.Visibility = playing ? Visibility.Collapsed : Visibility.Visible;
-        PhoneName.Text = playing ? phonesPlaying[0].Name : "";
+        PhoneName.Text = both ? "Two phones" : playing ? phonesPlaying[0].Name : "";
         _mute.Set(playing && _settings.MuteLaptop);
         ShowVolume();
 
@@ -181,6 +200,7 @@ public partial class MainWindow : Window
         base.OnClosing(e);
         NetworkChange.NetworkAddressChanged -= OnNetworkChanged;
         _keys.Set(false);
+        _player.Dispose();
         _server.Dispose();
         _mute.Dispose();
     }

@@ -139,7 +139,7 @@ void main() {
     final speaker = FakeSpeaker(saved: [asus], first: connected);
     await show(tester, speaker);
     for (var i = 0; i < 40; i++) {
-      speaker.meterEvents.add((level: 0.16 + 0.15 * sin(i / 2.2), delayMs: 112, interruptions: 0, sounding: true));
+      speaker.meterEvents.add((level: 0.16 + 0.15 * sin(i / 2.2), delayMs: 112, interruptions: 0, playing: true));
       await tester.pump(const Duration(milliseconds: 34));
     }
     expect(find.text('About 112 ms behind the laptop'), findsOneWidget);
@@ -186,7 +186,7 @@ void main() {
   testWidgets('the buttons control the laptop', (tester) async {
     final speaker = FakeSpeaker(first: connected);
     await show(tester, speaker);
-    for (final name in ['Previous', 'Play or pause', 'Next']) {
+    for (final name in ['Previous', 'Play', 'Next']) {
       await tester.tap(find.byTooltip(name));
     }
     expect(speaker.calls, ['press previous', 'press playPause', 'press next']);
@@ -207,15 +207,41 @@ void main() {
     expect(speaker.calls.last, 'disconnect');
   });
 
+  testWidgets('buttons follow the player on the laptop', (tester) async {
+    final speaker = FakeSpeaker(first: const SpeakerState(phase: Phase.connected, laptop: 'VIGNESH', buttonsWork: true, hasNext: false));
+    await show(tester, speaker);
+    IconButton button(IconData icon) => tester.widget<IconButton>(find.widgetWithIcon(IconButton, icon));
+    expect(button(Icons.skip_next_rounded).onPressed, isNull);
+    expect(button(Icons.skip_previous_rounded).onPressed, isNotNull);
+    expect(find.byIcon(Icons.play_arrow_rounded), findsOneWidget);
+    speaker.meterEvents.add((level: 0.0, delayMs: 60, interruptions: 0, playing: true)); // a quiet part
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(find.byIcon(Icons.pause_rounded), findsOneWidget);
+    await shoot(tester, 'phone-no-next');
+  });
+
   testWidgets('two phones', (tester) async {
     final speaker = FakeSpeaker(first: const SpeakerState(phase: Phase.connected, laptop: 'VIGNESH', buttonsWork: true, part: Part.left));
     await show(tester, speaker);
+    expect(find.text('Ready for the left side from'), findsOneWidget);
+    for (var i = 0; i < 40; i++) {
+      speaker.meterEvents.add((level: 0.16 + 0.15 * sin(i / 2.2), delayMs: 140, interruptions: 0, playing: true));
+      await tester.pump(const Duration(milliseconds: 34));
+    }
     expect(find.text('Playing the left side from'), findsOneWidget);
+    await shoot(tester, 'phone-left');
+    speaker.stateEvents.add(const SpeakerState(phase: Phase.connected, laptop: 'VIGNESH', buttonsWork: true, part: Part.right));
+    for (var i = 0; i < 40; i++) {
+      speaker.meterEvents.add((level: 0.16 + 0.15 * sin(i / 2.2), delayMs: 140, interruptions: 0, playing: true));
+      await tester.pump(const Duration(milliseconds: 34));
+    }
+    await shoot(tester, 'phone-right');
     await tester.tap(find.text('Sound'));
     for (var i = 0; i < 12; i++) {
       await tester.pump(const Duration(milliseconds: 50));
     }
-    await tester.drag(find.byType(Slider).at(3), const Offset(60, 0));
+    await tester.drag(find.byType(Slider).last, const Offset(60, 0));
     expect(speaker.calls.last, startsWith('earlier '));
     await tester.pump();
     await shoot(tester, 'phone-timing');
@@ -230,26 +256,29 @@ void main() {
       }
     }
 
-    await tester.tap(find.text('Sound'));
     await settle();
     expect(find.text('60 %'), findsOneWidget);
-
-    await tester.drag(find.byType(Slider).at(0), const Offset(75, 0));
-    await tester.drag(find.byType(Slider).at(1), const Offset(80, 0));
-    expect(speaker.calls.last, startsWith('tone '));
+    await tester.drag(find.byType(Slider), const Offset(95, 0));
     final volume = int.parse(speaker.calls.lastWhere((call) => call.startsWith('volume')).split(' ')[1]);
     expect(volume, greaterThan(100));
 
     speaker.current = (volume: 140, bass: 5, treble: -2, canGoLouder: true, earlierMs: 0);
     await settle();
     expect(find.text('140 %'), findsOneWidget);
-    expect(find.text('+5'), findsOneWidget);
-    await shoot(tester, 'phone-sound');
+    await shoot(tester, 'phone-loud');
 
     // Headphones are plugged in.
     speaker.current = (volume: 100, bass: 5, treble: -2, canGoLouder: false, earlierMs: 0);
     await settle();
-    expect(tester.widget<Slider>(find.byType(Slider).at(0)).max, 100);
+    expect(tester.widget<Slider>(find.byType(Slider)).max, 100);
+    await shoot(tester, 'phone-headphones');
+
+    await tester.tap(find.text('Sound'));
+    await settle();
+    expect(find.text('+5'), findsOneWidget);
+    await tester.drag(find.byType(Slider).at(1), const Offset(80, 0));
+    expect(speaker.calls.last, startsWith('tone '));
+    await shoot(tester, 'phone-sound');
 
     // The connection ends while the settings are open.
     speaker.stateEvents.add(const SpeakerState(laptop: 'VIGNESH', problem: Problem.laptopQuit));
@@ -260,6 +289,14 @@ void main() {
   testWidgets('an older laptop app gets no buttons', (tester) async {
     await show(tester, FakeSpeaker(first: const SpeakerState(phase: Phase.connected, laptop: 'VIGNESH')));
     expect(find.byTooltip('Next'), findsNothing);
+  });
+
+  testWidgets('playing fits a small phone with large text', (tester) async {
+    const state = SpeakerState(phase: Phase.connected, laptop: 'VIGNESH', buttonsWork: true, part: Part.right);
+    await show(tester, FakeSpeaker(first: state), size: const Size(320, 568), textScale: 1.6);
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(tester.takeException(), isNull);
+    await shoot(tester, 'phone-small-playing');
   });
 
   testWidgets('sideways fits', (tester) async {
@@ -276,7 +313,7 @@ void main() {
       MockStreamHandler.inline(
         onListen: (_, events) {
           for (final name in ['LAPTOP_QUIT', 'LAPTOP_DISCONNECTED', 'ANOTHER_PHONE', 'REMOVED', 'UNKNOWN_KEY', 'LAPTOP_IS_NEWER', 'LAPTOP_IS_OLDER', 'NOT_FOUND']) {
-            events.success({'phase': 'OFF', 'laptop': 'X', 'held': false, 'problem': name, 'buttonsWork': false, 'part': 'BOTH'});
+            events.success({'phase': 'OFF', 'laptop': 'X', 'held': false, 'problem': name, 'buttonsWork': false, 'hasNext': true, 'hasPrevious': true, 'part': 'BOTH'});
           }
           events.endOfStream();
         },

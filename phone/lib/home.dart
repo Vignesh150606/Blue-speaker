@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math';
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'grille.dart';
@@ -30,7 +31,7 @@ class _HomeScreenState extends State<HomeScreen> {
   List<Laptop>? _laptops;
   double _level = 0;
   final _delayMs = ValueNotifier<int?>(null);
-  final _sounding = ValueNotifier(false);
+  final _playing = ValueNotifier(false);
   bool _visible = true;
 
   @override
@@ -64,7 +65,7 @@ class _HomeScreenState extends State<HomeScreen> {
     if (_visible && _state.phase == Phase.connected) {
       _meterReadings ??= widget.speaker.meter.listen((meter) {
         _level = meter.level;
-        _sounding.value = meter.sounding;
+        _playing.value = meter.playing;
         // Rounded and smoothed, because a number that flickers cannot be read.
         final old = _delayMs.value;
         final smooth = old == null ? meter.delayMs : old + ((meter.delayMs - old) * 0.05).round();
@@ -75,6 +76,7 @@ class _HomeScreenState extends State<HomeScreen> {
       _meterReadings = null;
       _level = 0;
       _delayMs.value = null;
+      if (_state.phase != Phase.connected) _playing.value = false;
     }
   }
 
@@ -89,7 +91,7 @@ class _HomeScreenState extends State<HomeScreen> {
     _states?.cancel();
     _meterReadings?.cancel();
     _delayMs.dispose();
-    _sounding.dispose();
+    _playing.dispose();
     super.dispose();
   }
 
@@ -124,16 +126,24 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   Widget build(BuildContext context) {
     final phase = _state.phase;
-    final grille = Grille(
-      level: phase == Phase.connected ? () => _level : null,
-      searching: phase == Phase.searching || phase == Phase.reconnecting,
+    final part = phase == Phase.connected ? _state.part : Part.both;
+    Widget grille({required bool upright}) => ValueListenableBuilder(
+      valueListenable: _playing,
+      builder: (_, playing, _) => Grille(
+        level: phase == Phase.connected ? () => _level : null,
+        searching: phase == Phase.searching || phase == Phase.reconnecting,
+        asleep: phase == Phase.connected && (_state.held || !playing),
+        part: part,
+        upright: upright,
+      ),
     );
     final controls = switch (phase) {
       Phase.connected => _Playing(
+        speaker: widget.speaker,
         state: _state,
         mode: _mode,
         delayMs: _delayMs,
-        sounding: _sounding,
+        playing: _playing,
         onPress: widget.speaker.press,
         onMode: (mode) {
           setState(() => _mode = mode);
@@ -172,16 +182,23 @@ class _HomeScreenState extends State<HomeScreen> {
             child: Padding(padding: const EdgeInsets.fromLTRB(24, 0, 24, 20), child: controls),
           );
           if (box.maxWidth > box.maxHeight) {
+            final picture = SizedBox(width: box.maxHeight, child: grille(upright: false));
             return Row(
               children: [
-                SizedBox(width: box.maxHeight, child: grille),
-                Expanded(child: Center(child: SingleChildScrollView(child: padded))),
+                if (part != Part.left) picture,
+                Expanded(
+                  child: Center(
+                    child: SingleChildScrollView(
+                      child: Padding(padding: const EdgeInsets.symmetric(vertical: 16), child: padded),
+                    ),
+                  ),
+                ),
+                if (part == Part.left) picture, // the second phone lies on that side
               ],
             );
           }
-          // The grille is wider than the phone, as if the whole phone were a piece cut from a speaker.
-          final size = box.maxWidth * 1.16;
-          final share = MediaQuery.textScalerOf(context).scale(1) > 1.2 ? 0.3 : 0.54; // leave room for large text
+          // Leave room for the controls, and for large text.
+          final share = MediaQuery.textScalerOf(context).scale(1) > 1.2 ? 0.3 : phase == Phase.connected ? 0.45 : 0.54;
           return SingleChildScrollView(
             child: ConstrainedBox(
               constraints: BoxConstraints(minHeight: box.maxHeight),
@@ -189,17 +206,9 @@ class _HomeScreenState extends State<HomeScreen> {
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   SizedBox(
-                    height: min(box.maxHeight * share, size * 0.96),
-                    child: ClipRect(
-                      child: OverflowBox(
-                        alignment: const Alignment(0, 0.7),
-                        maxWidth: size,
-                        minWidth: size,
-                        maxHeight: size,
-                        minHeight: size,
-                        child: grille,
-                      ),
-                    ),
+                    height: min(box.maxHeight * share, box.maxWidth * 1.11),
+                    width: box.maxWidth,
+                    child: grille(upright: true),
                   ),
                   const SizedBox(height: 24),
                   padded,
@@ -417,10 +426,11 @@ class _SearchingState extends State<_Searching> {
 
 class _Playing extends StatelessWidget {
   const _Playing({
+    required this.speaker,
     required this.state,
     required this.mode,
     required this.delayMs,
-    required this.sounding,
+    required this.playing,
     required this.onPress,
     required this.onMode,
     required this.onResume,
@@ -428,10 +438,11 @@ class _Playing extends StatelessWidget {
     required this.onDisconnect,
   });
 
+  final Speaker speaker;
   final SpeakerState state;
   final Mode mode;
   final ValueNotifier<int?> delayMs;
-  final ValueNotifier<bool> sounding;
+  final ValueNotifier<bool> playing;
   final ValueChanged<MediaButton> onPress;
   final ValueChanged<Mode> onMode;
   final VoidCallback onResume;
@@ -442,27 +453,34 @@ class _Playing extends StatelessWidget {
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      Row(
-        children: [
-          Container(
-            width: 12,
-            height: 12,
-            decoration: BoxDecoration(color: state.held ? Shade.hole : Shade.lamp, shape: BoxShape.circle),
-          ),
-          const SizedBox(width: 10),
-          Flexible(
-            child: Text(
-              state.held
-                  ? 'Paused on this phone'
-                  : switch (state.part) {
-                      Part.both => 'Playing sound from',
-                      Part.left => 'Playing the left side from',
-                      Part.right => 'Playing the right side from',
-                    },
-              style: Lettering.body,
-            ),
-          ),
-        ],
+      ValueListenableBuilder(
+        valueListenable: playing,
+        builder: (_, on, _) {
+          final lit = on && !state.held;
+          return Row(
+            children: [
+              AnimatedContainer(
+                duration: const Duration(milliseconds: 200),
+                width: 12,
+                height: 12,
+                decoration: BoxDecoration(color: lit ? Shade.lamp : Shade.hole, shape: BoxShape.circle),
+              ),
+              const SizedBox(width: 10),
+              Flexible(
+                child: Text(
+                  state.held
+                      ? 'Paused on this phone'
+                      : switch (state.part) {
+                          Part.both => lit ? 'Playing sound from' : 'Ready for sound from',
+                          Part.left => lit ? 'Playing the left side from' : 'Ready for the left side from',
+                          Part.right => lit ? 'Playing the right side from' : 'Ready for the right side from',
+                        },
+                  style: Lettering.body,
+                ),
+              ),
+            ],
+          );
+        },
       ),
       const SizedBox(height: 6),
       _Title(state.laptop),
@@ -478,7 +496,9 @@ class _Playing extends StatelessWidget {
       if (state.held)
         FilledButton(onPressed: onResume, child: const Text('Resume'))
       else ...[
-        if (state.buttonsWork) ...[_Buttons(sounding: sounding, onPress: onPress), const SizedBox(height: 20)],
+        if (state.buttonsWork) ...[_Buttons(state: state, playing: playing, onPress: onPress), const SizedBox(height: 12)],
+        VolumeControl(speaker: speaker),
+        const SizedBox(height: 12),
         _ModeSwitch(mode: mode, onMode: onMode),
       ],
       const SizedBox(height: 10),
@@ -495,39 +515,46 @@ class _Playing extends StatelessWidget {
   );
 }
 
-/// Controls whatever the laptop is playing. The laptop cannot tell which of play and pause it
-/// will do, so the picture follows the sound.
+/// Controls whatever the laptop is playing. A button the player would ignore is turned off.
 class _Buttons extends StatelessWidget {
-  const _Buttons({required this.sounding, required this.onPress});
+  const _Buttons({required this.state, required this.playing, required this.onPress});
 
-  final ValueNotifier<bool> sounding;
+  final SpeakerState state;
+  final ValueNotifier<bool> playing;
   final ValueChanged<MediaButton> onPress;
 
   @override
   Widget build(BuildContext context) {
-    Widget button(IconData icon, String name, MediaButton button, {double size = 60, bool main = false}) => IconButton(
+    Widget button(IconData icon, String name, MediaButton button, {double size = 60, bool main = false, bool works = true}) => IconButton(
       tooltip: name,
-      onPressed: () => onPress(button),
+      onPressed: works
+          ? () {
+              HapticFeedback.selectionClick();
+              onPress(button);
+            }
+          : null,
       iconSize: size * 0.55,
       style: IconButton.styleFrom(
         fixedSize: Size.square(size),
         backgroundColor: main ? Shade.paper : Shade.hole,
         foregroundColor: main ? Shade.text : Shade.paper,
+        disabledBackgroundColor: Colors.transparent,
+        disabledForegroundColor: Shade.paper.withValues(alpha: 0.35),
       ),
       icon: Icon(icon),
     );
     return Row(
       mainAxisAlignment: MainAxisAlignment.center,
       children: [
-        button(Icons.skip_previous_rounded, 'Previous', MediaButton.previous),
+        button(Icons.skip_previous_rounded, 'Previous', MediaButton.previous, works: state.hasPrevious),
         const SizedBox(width: 20),
         ValueListenableBuilder(
-          valueListenable: sounding,
+          valueListenable: playing,
           builder: (_, on, _) =>
-              button(on ? Icons.pause_rounded : Icons.play_arrow_rounded, 'Play or pause', MediaButton.playPause, size: 76, main: true),
+              button(on ? Icons.pause_rounded : Icons.play_arrow_rounded, on ? 'Pause' : 'Play', MediaButton.playPause, size: 76, main: true),
         ),
         const SizedBox(width: 20),
-        button(Icons.skip_next_rounded, 'Next', MediaButton.next),
+        button(Icons.skip_next_rounded, 'Next', MediaButton.next, works: state.hasNext),
       ],
     );
   }

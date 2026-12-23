@@ -33,6 +33,16 @@ interface SpeakerListener {
     /** Whether the laptop app is new enough to follow [SpeakerClient.press]. */
     fun onButtonsWork(work: Boolean)
     fun onPart(part: Part)
+    /** What the laptop's player does, or null if the laptop does not know. */
+    fun onPlayer(player: Player?)
+}
+
+/** What the laptop's player is doing, and which buttons it follows right now. */
+data class Player(val playing: Boolean, val hasNext: Boolean, val hasPrevious: Boolean) {
+    companion object {
+        /** Reads the byte in STATUS. */
+        fun of(flags: Int): Player? = if (flags and 1 == 0) null else Player(flags and 2 != 0, flags and 4 != 0, flags and 8 != 0)
+    }
 }
 
 /** The phone's volume: 0 to 100 is what Android offers, up to 200 is extra loudness on top. */
@@ -119,6 +129,7 @@ class SpeakerClient(
         listener.onConnected(session.laptopName, session.address)
         listener.onButtonsWork(false)
         listener.onPart(Part.BOTH)
+        listener.onPlayer(null)
         return try {
             session.play()
         } catch (_: IOException) {
@@ -217,6 +228,7 @@ class SpeakerClient(
         private var buttonsWork = false
         private val shared = SharedClock()
         private var part = Part.BOTH
+        private var player: Player? = null
 
         /** Returns why the laptop ended the session, or null if the connection was lost or [stop] was called. */
         fun play(): StopReason? {
@@ -306,6 +318,12 @@ class SpeakerClient(
             if (nowPart != part) {
                 part = nowPart
                 listener.onPart(part)
+            }
+            if (body.remaining() < 1) return
+            val nowPlayer = Player.of(body.get().toInt())
+            if (nowPlayer != player) {
+                player = nowPlayer
+                listener.onPlayer(player)
             }
         }
 

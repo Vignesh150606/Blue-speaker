@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using QRCoder;
 
 namespace BlueSpeaker.App;
@@ -16,21 +17,49 @@ static class Shade
     }
 }
 
-/// <summary>A round speaker grille whose holes open with the sound. The same drawing as in the phone app.</summary>
+/// <summary>
+/// A round speaker grille whose holes open with the sound. The same drawing as in the phone app.
+/// While two phones play it comes apart in the middle, and each half follows its own side.
+/// </summary>
 public sealed class Grille : FrameworkElement
 {
     const int RingsOut = 13, WaveLength = 14;
-    readonly double[] _wave = new double[WaveLength];
+    readonly double[] _left = new double[WaveLength], _right = new double[WaveLength];
     TimeSpan _last;
-    bool _running;
+    bool _running, _split, _asleep;
 
-    /// <summary>Loudness now, from 0 to 1.</summary>
-    public Func<float>? Level { get; set; }
+    static readonly DependencyProperty GapProperty = DependencyProperty.Register("Gap", typeof(double), typeof(Grille),
+        new FrameworkPropertyMetadata(0.0, FrameworkPropertyMetadataOptions.AffectsRender));
+    static readonly DependencyProperty OpenProperty = DependencyProperty.Register("Open", typeof(double), typeof(Grille),
+        new FrameworkPropertyMetadata(1.0, FrameworkPropertyMetadataOptions.AffectsRender));
+
+    /// <summary>Loudness of the left and right side now, from 0 to 1.</summary>
+    public Func<(float Left, float Right)>? Level { get; set; }
+
+    /// <summary>Whether two phones play one side each.</summary>
+    public bool Split
+    {
+        get => _split;
+        set { if (_split != value) Ease(GapProperty, (_split = value) ? 40 : 0); }
+    }
+
+    /// <summary>Nothing is playing, so the holes close almost completely.</summary>
+    public bool Asleep
+    {
+        get => _asleep;
+        set { if (_asleep != value) Ease(OpenProperty, (_asleep = value) ? 0.45 : 1); }
+    }
 
     public Grille()
     {
         IsVisibleChanged += (_, _) => StartOrStop();
         Unloaded += (_, _) => StartOrStop();
+    }
+
+    void Ease(DependencyProperty property, double to)
+    {
+        TimeSpan time = SystemParameters.ClientAreaAnimation ? TimeSpan.FromMilliseconds(420) : TimeSpan.Zero;
+        BeginAnimation(property, new DoubleAnimation(to, time) { EasingFunction = new QuarticEase { EasingMode = EasingMode.EaseOut } });
     }
 
     void StartOrStop()
@@ -47,27 +76,37 @@ public sealed class Grille : FrameworkElement
         TimeSpan now = ((RenderingEventArgs)e).RenderingTime;
         if ((now - _last).TotalMilliseconds < 33) return;
         _last = now;
-        Push(Level?.Invoke() ?? 0);
+        (float left, float right) = Level?.Invoke() ?? (0, 0);
+        Push(left, right);
     }
 
-    public void Push(float level)
+    public void Push(float left, float right)
     {
-        Array.Copy(_wave, 0, _wave, 1, WaveLength - 1);
-        // Ears hear loudness roughly this way: quiet sounds should still be visible.
-        _wave[0] = Math.Sqrt(Math.Clamp(level, 0, 0.5) * 2);
+        // One phone plays both sides, so the whole grille moves as one.
+        if (!_split) left = right = MathF.Sqrt((left * left + right * right) / 2);
+        Push(_left, left);
+        Push(_right, right);
         InvalidateVisual();
     }
 
-    double WaveAt(double distance)
+    static void Push(double[] wave, float level)
+    {
+        Array.Copy(wave, 0, wave, 1, WaveLength - 1);
+        // Ears hear loudness roughly this way: quiet sounds should still be visible.
+        wave[0] = Math.Sqrt(Math.Clamp(level, 0, 0.5) * 2);
+    }
+
+    static double WaveAt(double[] wave, double distance)
     {
         double position = distance * (WaveLength - 1);
         int index = Math.Clamp((int)position, 0, WaveLength - 2);
-        return _wave[index] + (_wave[index + 1] - _wave[index]) * (position - index);
+        return wave[index] + (wave[index + 1] - wave[index]) * (position - index);
     }
 
     protected override void OnRender(DrawingContext drawing)
     {
-        double radius = Math.Min(ActualWidth, ActualHeight) / 2;
+        double gap = (double)GetValue(GapProperty), open = (double)GetValue(OpenProperty);
+        double radius = Math.Max(1, Math.Min(ActualWidth - gap, ActualHeight) / 2);
         double spacing = radius / (RingsOut + 0.5), rowHeight = spacing * Math.Sqrt(3) / 2;
         int rows = (int)(radius / rowHeight);
         for (int row = -rows; row <= rows; row++)
@@ -77,10 +116,39 @@ public sealed class Grille : FrameworkElement
             {
                 double x = column * spacing + shift, distance = Math.Sqrt(x * x + y * y) / radius;
                 if (distance > 1 - 0.4 / RingsOut) continue;
-                double rest = 0.33 - 0.13 * distance;
-                double hole = (rest + (0.47 - rest) * WaveAt(distance)) * spacing;
-                drawing.DrawEllipse(Shade.Hole, null, new Point(ActualWidth / 2 + x, ActualHeight / 2 + y), hole, hole);
+                bool left = x < 0;
+                double rest = (0.33 - 0.13 * distance) * open;
+                double hole = (rest + (0.47 - rest) * WaveAt(left ? _left : _right, distance)) * spacing;
+                double at = ActualWidth / 2 + x + (left ? -gap : gap) / 2;
+                drawing.DrawEllipse(Shade.Hole, null, new Point(at, ActualHeight / 2 + y), hole, hole);
             }
+        }
+    }
+}
+
+/// <summary>The line of the volume slider. Past 100 % it turns into speaker holes: the phone then makes the sound itself louder.</summary>
+public sealed class VolumeLine : FrameworkElement
+{
+    const int Holes = 9;
+    const double Thumb = 20;
+    static readonly Brush On = new SolidColorBrush(Color.FromRgb(0xF7, 0xF9, 0xFF));
+
+    public static readonly DependencyProperty ValueProperty = DependencyProperty.Register(nameof(Value), typeof(double), typeof(VolumeLine),
+        new FrameworkPropertyMetadata(0.0, FrameworkPropertyMetadataOptions.AffectsRender));
+
+    /// <summary>From 0 to 200.</summary>
+    public double Value { get => (double)GetValue(ValueProperty); set => SetValue(ValueProperty, value); }
+
+    protected override void OnRender(DrawingContext drawing)
+    {
+        double from = Thumb / 2, width = Math.Max(0, ActualWidth - Thumb), full = from + width / 2, y = ActualHeight / 2;
+        double now = from + width * Value / 200;
+        drawing.DrawRoundedRectangle(Shade.Hole, null, new Rect(from, y - 3, width / 2, 6), 3, 3);
+        drawing.DrawRoundedRectangle(On, null, new Rect(from, y - 3, Math.Min(now, full) - from, 6), 3, 3);
+        for (int i = 1; i <= Holes; i++)
+        {
+            double x = full + width / 2 * i / Holes, size = 2.5 + 2.5 * i / Holes;
+            drawing.DrawEllipse(x <= now ? On : Shade.Hole, null, new Point(x, y), size, size);
         }
     }
 }

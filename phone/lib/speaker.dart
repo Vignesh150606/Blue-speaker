@@ -22,10 +22,10 @@ typedef Sound = ({int volume, int bass, int treble, bool canGoLouder, int earlie
 
 /// Loudness from 0 to 1, delay behind the laptop, how often the sound has stopped, and
 /// whether the laptop has made any sound just now.
-typedef Meter = ({double level, int delayMs, int interruptions, bool sounding});
+typedef Meter = ({double level, int delayMs, int interruptions, bool playing});
 
 class SpeakerState {
-  const SpeakerState({this.phase = Phase.off, this.laptop = '', this.held = false, this.problem, this.buttonsWork = false, this.part = Part.both});
+  const SpeakerState({this.phase = Phase.off, this.laptop = '', this.held = false, this.problem, this.buttonsWork = false, this.part = Part.both, this.hasNext = true, this.hasPrevious = true});
 
   final Phase phase;
   final String laptop;
@@ -36,6 +36,9 @@ class SpeakerState {
 
   /// Whether the laptop follows [MediaButton]s. Older laptop apps do not.
   final bool buttonsWork;
+
+  /// Whether the laptop's player has something to skip to. True if the laptop cannot tell.
+  final bool hasNext, hasPrevious;
   final Part part;
 }
 
@@ -53,13 +56,15 @@ class Speaker {
       held: map['held'] as bool,
       problem: _parse(Problem.values, map['problem'] as String?),
       buttonsWork: map['buttonsWork'] as bool,
+      hasNext: map['hasNext'] as bool,
+      hasPrevious: map['hasPrevious'] as bool,
       part: _parse(Part.values, map['part'] as String)!,
     );
   });
 
   Stream<Meter> get meter => _meter.receiveBroadcastStream().map((event) {
     final list = event as List;
-    return (level: list[0] as double, delayMs: list[1] as int, interruptions: list[2] as int, sounding: list[3] as bool);
+    return (level: list[0] as double, delayMs: list[1] as int, interruptions: list[2] as int, playing: list[3] as bool);
   });
 
   Future<List<Laptop>> laptops() async {

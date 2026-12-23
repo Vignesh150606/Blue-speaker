@@ -142,9 +142,9 @@ sealed class PhoneSession : IDisposable
     }
 
     /// <param name="due">When block 0 is due to be heard, by <see cref="SpeakerServer.Clock"/>. 0 while one phone plays alone.</param>
-    public void SendStatus(bool idle, long due)
+    public void SendStatus(bool idle, long due, PlayerState? player)
     {
-        Span<byte> body = stackalloc byte[41];
+        Span<byte> body = stackalloc byte[42];
         BinaryPrimitives.WriteUInt64BigEndian(body, _nextAudio);
         body[8] = idle ? (byte)1 : (byte)0;
         BinaryPrimitives.WriteInt64BigEndian(body[9..], _lastPhoneClock);
@@ -156,6 +156,7 @@ sealed class PhoneSession : IDisposable
         BinaryPrimitives.WriteUInt32BigEndian(body[21..], (uint)Math.Min(now - _lastPingCame, uint.MaxValue));
         BinaryPrimitives.WriteInt64BigEndian(body[25..], now);
         BinaryPrimitives.WriteInt64BigEndian(body[33..], due == 0 ? 0 : due + FirstBlock * SpeakerServer.BlockUs);
+        body[41] = player is not { } p ? (byte)0 : (byte)(1 | (p.Playing ? 2 : 0) | (p.HasNext ? 4 : 0) | (p.HasPrevious ? 8 : 0));
         Send(_toPhone.Seal(Protocol.Status, _nextStatus++, body));
     }
 
@@ -186,6 +187,9 @@ sealed class PhoneSession : IDisposable
 
 /// <summary>What a phone plays: everything, or one side of two.</summary>
 public enum Part : byte { Both, Left, Right }
+
+/// <summary>What the laptop's player is doing, and which buttons it follows right now.</summary>
+public readonly record struct PlayerState(bool Playing, bool HasNext, bool HasPrevious);
 
 /// <summary>Buttons on the phone that control what the laptop plays.</summary>
 public enum MediaButton : byte { PlayPause = 1, Next = 2, Previous = 3 }
