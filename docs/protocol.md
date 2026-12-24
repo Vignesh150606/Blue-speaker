@@ -66,11 +66,13 @@ and the counter. Each type counts separately, so a nonce is never used twice.
 | Type | Name | From | Encrypted contents |
 |---|---|---|---|
 | 0x10 | AUDIO | laptop | 240 frames of 48 kHz 16-bit stereo, or nothing for silence |
-| 0x11 | STATUS | laptop | next audio counter (8), idle flag (1), time from the last PING (8), volume request number (1), wanted volume in percent (1), last button press done (1), part (1): 0 both sides, 1 left, 2 right, time since the last PING came in, in µs (4), laptop's clock in µs (8), when packet 0 is due to be heard, by that clock (8), player (1): 1 known, plus 2 playing, 4 has a next, 8 has a previous |
+| 0x11 | STATUS | laptop | next audio counter (8), idle flag (1), time from the last PING (8), volume request number (1), wanted volume in percent (1), last button press done (1), part (1): 0 both sides, 1 left, 2 right, time since the last PING came in, in µs (4), laptop's clock in µs (8), when packet 0 is due to be heard, by that clock (8), player (1): 1 known, plus 2 playing, 4 has a next, 8 has a previous, song number (1): 0 none |
 | 0x12 | BYE | laptop | reason (1): 1 quit, 2 another phone took over, 3 removed, 4 disconnected on the laptop (since 0.3.0, others count as 1) |
+| 0x13 | SONG PIECE | laptop | song number (1), piece number (1), how many pieces (1), up to 1000 bytes |
 | 0x20 | PING | phone | phone's clock (8), buffered ms (2), volume in percent (1), last volume request followed (1), button press number (1), button (1): 1 play or pause, 2 next, 3 previous, delay this phone needs in ms (2) |
 | 0x21 | RESEND | phone | up to 32 of: first audio counter (8), count (1) |
 | 0x22 | BYE | phone | nothing |
+| 0x23 | WANT SONG | phone | song number (1), then up to 8 piece numbers (1 each) |
 
 - AUDIO counters have no gaps, so a missing counter always means a lost packet.
 - A resent packet is the original bytes again, so the nonce rule still holds.
@@ -86,4 +88,7 @@ and the counter. Each type counts separately, so a nonce is never used twice.
   keeps them in step. See [decision 9](decisions/0009-two-phones.md).
 - The laptop repeats its last volume request in every STATUS. The phone follows each number
   once, so its own volume buttons keep working. Request number 0 means nothing was asked.
+- All pieces of a song together are: title length (2), title, artist length (2), artist, then the cover as a JPEG,
+  or nothing. The first piece always holds the whole text. See [decision 10](decisions/0010-song-and-cover.md).
+- The song number changes whenever the title, artist or cover does. The phone then asks for the pieces.
 - The phone treats 3 s without any packet as a lost connection and starts over.

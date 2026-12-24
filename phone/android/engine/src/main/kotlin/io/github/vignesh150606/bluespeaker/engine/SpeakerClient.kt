@@ -35,6 +35,8 @@ interface SpeakerListener {
     fun onPart(part: Part)
     /** What the laptop's player does, or null if the laptop does not know. */
     fun onPlayer(player: Player?)
+    /** What the laptop plays, or null if its player does not say. Comes again when the cover is there. */
+    fun onSong(song: Song?)
 }
 
 /** What the laptop's player is doing, and which buttons it follows right now. */
@@ -130,6 +132,7 @@ class SpeakerClient(
         listener.onButtonsWork(false)
         listener.onPart(Part.BOTH)
         listener.onPlayer(null)
+        listener.onSong(null)
         return try {
             session.play()
         } catch (_: IOException) {
@@ -219,6 +222,8 @@ class SpeakerClient(
         private var pings = 0L
         private var resends = 0L
         private var byes = 0L
+        private var wants = 0L
+        private val song = SongFetch({ send(socket, outgoing.seal(Protocol.WANT_SONG, wants++, it), address) }, listener::onSong)
         private var lastStatus = -1L
         /** The last volume request from the laptop that was followed. 0 means none yet. */
         private var volumeRequest = 0
@@ -260,6 +265,7 @@ class SpeakerClient(
                 }
                 val lost = playout.missing(time)
                 if (lost.isNotEmpty()) requestAgain(lost)
+                song.work(time)
                 if (time - lastHeard > 3000) return null
 
                 val (packet, _) = receive(socket) ?: continue
@@ -268,6 +274,7 @@ class SpeakerClient(
                 when (opened.type) {
                     Protocol.AUDIO -> onAudio(opened)
                     Protocol.STATUS -> onStatus(opened)
+                    Protocol.SONG_PIECE -> song.piece(opened.body)
                     Protocol.BYE -> return when (opened.body.firstOrNull()?.toInt()) {
                         2 -> StopReason.ANOTHER_PHONE
                         3 -> StopReason.REMOVED
@@ -325,6 +332,8 @@ class SpeakerClient(
                 player = nowPlayer
                 listener.onPlayer(player)
             }
+            if (body.remaining() < 1) return
+            song.announced(body.get().toInt() and 0xff)
         }
 
         private fun requestAgain(lost: List<Long>) {

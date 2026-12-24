@@ -4,14 +4,15 @@ Use your Android phone as a speaker for your Windows laptop, over Wi-Fi or the p
 hotspot. Encrypted, free, and without an account.
 
 **Status:** early, but working. It has played on real phones: in step with video, with the screen
-locked, louder than the phone's maximum, and on two phones as left and right. Connecting by
-itself has been tested with simulated phones only.
+locked, louder than the phone's maximum, on two phones as left and right, and with the song's
+cover. Connecting by itself has been tested with simulated phones only.
 
 ## What it can do
 
 - Play everything the laptop plays, or only one app.
 - Set the phone's volume from the laptop, up to about twice as loud as its own maximum.
 - Play, pause and skip from the phone, its lock screen or its headset.
+- See the song's title, artist and cover on the phone and its lock screen.
 - Adjust bass and treble.
 - Start with Windows, and connect when you open the phone app.
 - Use two phones as left and right speakers.
@@ -90,5 +91,6 @@ Why it is built this way, and what was rejected:
 7. [A static page on Vercel, downloads on GitHub](docs/decisions/0007-website-and-downloads.md)
 8. [Control, extra loudness, one app, and connecting by itself](docs/decisions/0008-control-and-sound.md)
 9. [Two phones, left and right](docs/decisions/0009-two-phones.md)
+10. [Song title and cover](docs/decisions/0010-song-and-cover.md)
 
 The packets are described in [docs/protocol.md](docs/protocol.md).

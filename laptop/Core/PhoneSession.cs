@@ -12,17 +12,20 @@ sealed class PhoneSession : IDisposable
 {
     /// <summary>About 2.5 s of audio kept for resending. Older than that is useless to the phone.</summary>
     const int KeptPackets = 512;
+    const int MaxPiecesAtOnce = 8;
 
     readonly Socket _socket;
     readonly PacketCipher _toPhone, _fromPhone;
     readonly byte[]?[] _sentAudio = new byte[KeptPackets][];
-    ulong _nextAudio, _nextStatus, _nextBye;
-    ulong? _lastPing, _lastResend;
+    ulong _nextAudio, _nextStatus, _nextBye, _nextPiece;
+    ulong? _lastPing, _lastResend, _lastWant;
     long _lastPhoneClock, _lastPingCame;
     /// <summary>Numbers each volume the laptop asks for. 0 means it has not asked yet.</summary>
     byte _volumeRequest, _wantedVolume;
     byte _lastPress;
     MediaButton? _pressed;
+    /// <summary>A song number, then the pieces of it that the phone still needs.</summary>
+    byte[] _wanted = [];
 
     public PairedPhone Phone { get; }
     public uint Id { get; }
@@ -83,6 +86,9 @@ sealed class PhoneSession : IDisposable
             case Protocol.Resend when Active && IsNew(ref _lastResend, counter):
                 ResendAudio(body);
                 break;
+            case Protocol.WantSong when Active && body.Length >= 1 && IsNew(ref _lastWant, counter):
+                _wanted = body;
+                break;
             case Protocol.PhoneBye:
                 return type;
             default:
@@ -142,9 +148,10 @@ sealed class PhoneSession : IDisposable
     }
 
     /// <param name="due">When block 0 is due to be heard, by <see cref="SpeakerServer.Clock"/>. 0 while one phone plays alone.</param>
-    public void SendStatus(bool idle, long due, PlayerState? player)
+    /// <param name="song">The current song's number, or 0 for none. The phone asks for what it has not got.</param>
+    public void SendStatus(bool idle, long due, PlayerState? player, byte song)
     {
-        Span<byte> body = stackalloc byte[42];
+        Span<byte> body = stackalloc byte[43];
         BinaryPrimitives.WriteUInt64BigEndian(body, _nextAudio);
         body[8] = idle ? (byte)1 : (byte)0;
         BinaryPrimitives.WriteInt64BigEndian(body[9..], _lastPhoneClock);
@@ -157,7 +164,19 @@ sealed class PhoneSession : IDisposable
         BinaryPrimitives.WriteInt64BigEndian(body[25..], now);
         BinaryPrimitives.WriteInt64BigEndian(body[33..], due == 0 ? 0 : due + FirstBlock * SpeakerServer.BlockUs);
         body[41] = player is not { } p ? (byte)0 : (byte)(1 | (p.Playing ? 2 : 0) | (p.HasNext ? 4 : 0) | (p.HasPrevious ? 8 : 0));
+        body[42] = song;
         Send(_toPhone.Seal(Protocol.Status, _nextStatus++, body));
+    }
+
+    /// <summary>Answers the phone's last WANT SONG. It asks for a few pieces at a time, so the sound never waits behind a cover.</summary>
+    public void SendWantedPieces(byte song, byte[][] pieces)
+    {
+        byte[] wanted = _wanted;
+        _wanted = [];
+        if (wanted.Length == 0 || wanted[0] != song) return; // it will hear the new number
+        foreach (byte index in wanted.Skip(1).Take(MaxPiecesAtOnce))
+            if (index < pieces.Length)
+                Send(_toPhone.Seal(Protocol.SongPiece, _nextPiece++, [song, index, (byte)pieces.Length, .. pieces[index]]));
     }
 
     public void SendBye(ByeReason reason)

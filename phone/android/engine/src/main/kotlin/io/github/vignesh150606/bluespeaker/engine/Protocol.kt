@@ -31,9 +31,11 @@ object Protocol {
     const val AUDIO = 0x10
     const val STATUS = 0x11
     const val BYE = 0x12
+    const val SONG_PIECE = 0x13
     const val PING = 0x20
     const val RESEND = 0x21
     const val PHONE_BYE = 0x22
+    const val WANT_SONG = 0x23
 
     private val MAGIC = "BSPK".toByteArray()
 

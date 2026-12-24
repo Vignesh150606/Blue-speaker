@@ -22,7 +22,7 @@ public static class Protocol
     const int MaxNameBytes = 64;
 
     public const byte Beacon = 1, Hello = 2, Welcome = 3, UnknownKey = 4, WrongVersion = 5;
-    public const byte Audio = 0x10, Status = 0x11, Bye = 0x12, Ping = 0x20, Resend = 0x21, PhoneBye = 0x22;
+    public const byte Audio = 0x10, Status = 0x11, Bye = 0x12, SongPiece = 0x13, Ping = 0x20, Resend = 0x21, PhoneBye = 0x22, WantSong = 0x23;
 
     static ReadOnlySpan<byte> Magic => "BSPK"u8;
 

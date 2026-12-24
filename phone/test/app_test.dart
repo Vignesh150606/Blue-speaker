@@ -84,7 +84,12 @@ Future<void> show(WidgetTester tester, FakeSpeaker speaker, {Size size = const S
   tester.platformDispatcher.textScaleFactorTestValue = textScale;
   addTearDown(tester.view.reset);
   addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
-  await tester.pumpWidget(RepaintBoundary(key: const ValueKey('shot'), child: BlueSpeakerApp(speaker: speaker)));
+  await tester.pumpWidget(
+    RepaintBoundary(
+      key: const ValueKey('shot'),
+      child: BlueSpeakerApp(speaker: speaker),
+    ),
+  );
   await tester.pump();
   await tester.pump();
 }
@@ -150,7 +155,9 @@ void main() {
   });
 
   testWidgets('paused by a call offers to resume', (tester) async {
-    final speaker = FakeSpeaker(first: const SpeakerState(phase: Phase.connected, laptop: 'VIGNESH', held: true));
+    final speaker = FakeSpeaker(
+      first: const SpeakerState(phase: Phase.connected, laptop: 'VIGNESH', held: true),
+    );
     await show(tester, speaker);
     await tester.tap(find.text('Resume'));
     expect(speaker.calls, ['resume']);
@@ -158,7 +165,9 @@ void main() {
   });
 
   testWidgets('a slow search suggests the hotspot', (tester) async {
-    final speaker = FakeSpeaker(first: const SpeakerState(phase: Phase.searching, laptop: 'VIGNESH'));
+    final speaker = FakeSpeaker(
+      first: const SpeakerState(phase: Phase.searching, laptop: 'VIGNESH'),
+    );
     await show(tester, speaker);
     expect(find.textContaining('hotspot'), findsNothing);
     await tester.pump(const Duration(seconds: 9));
@@ -173,7 +182,10 @@ void main() {
     for (final problem in Problem.values) {
       await show(
         tester,
-        FakeSpeaker(saved: [asus], first: SpeakerState(laptop: 'VIGNESH', problem: problem)),
+        FakeSpeaker(
+          saved: [asus],
+          first: SpeakerState(laptop: 'VIGNESH', problem: problem),
+        ),
         size: const Size(320, 568),
         textScale: 1.6,
       );
@@ -208,7 +220,9 @@ void main() {
   });
 
   testWidgets('buttons follow the player on the laptop', (tester) async {
-    final speaker = FakeSpeaker(first: const SpeakerState(phase: Phase.connected, laptop: 'VIGNESH', buttonsWork: true, hasNext: false));
+    final speaker = FakeSpeaker(
+      first: const SpeakerState(phase: Phase.connected, laptop: 'VIGNESH', buttonsWork: true, hasNext: false),
+    );
     await show(tester, speaker);
     IconButton button(IconData icon) => tester.widget<IconButton>(find.widgetWithIcon(IconButton, icon));
     expect(button(Icons.skip_next_rounded).onPressed, isNull);
@@ -221,8 +235,61 @@ void main() {
     await shoot(tester, 'phone-no-next');
   });
 
+  testWidgets('shows the song and its cover', (tester) async {
+    final cover = File('test/cover.jpg').readAsBytesSync();
+    SpeakerState playing(Song? song, {Part part = Part.both, bool held = false}) =>
+        SpeakerState(phase: Phase.connected, laptop: 'VIGNESH', buttonsWork: true, song: song, part: part, held: held);
+    final speaker = FakeSpeaker(first: playing((title: 'Harbour Lights', artist: 'The Paper Boats', cover: null)));
+    await show(tester, speaker);
+    speaker.meterEvents.add((level: 0.5, delayMs: 81, interruptions: 0, playing: true));
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('Harbour Lights'), findsOneWidget);
+    expect(find.text('The Paper Boats'), findsOneWidget);
+    expect(find.text('Playing sound from VIGNESH'), findsOneWidget);
+    expect(find.byIcon(Icons.music_note), findsOneWidget);
+    await shoot(tester, 'phone-song-no-cover');
+
+    speaker.stateEvents.add(playing((title: 'Harbour Lights', artist: 'The Paper Boats', cover: cover)));
+    await tester.pump();
+    await tester.runAsync(() => precacheImage(MemoryImage(cover), tester.element(find.text('Harbour Lights'))));
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.byIcon(Icons.music_note), findsNothing);
+    await shoot(tester, 'phone-song');
+    speaker.stateEvents.add(playing(null));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('Playing sound from'), findsOneWidget);
+    expect(find.text('VIGNESH'), findsOneWidget);
+  });
+
+  testWidgets('a long song title fits everywhere', (tester) async {
+    const song = (
+      title: 'வெண்மதி வெண்மதியே நில்லு, the very long official lyric video in high quality',
+      artist: 'A long list of singers, composers and writers',
+      cover: null,
+    );
+    for (final (i, size) in const [Size(320, 568), Size(390, 844), Size(844, 390)].indexed) {
+      for (final part in Part.values) {
+        await show(
+          tester,
+          FakeSpeaker(
+            first: SpeakerState(phase: Phase.connected, laptop: 'DESKTOP-A1B2C3D4E5', buttonsWork: true, song: song, part: part),
+          ),
+          size: size,
+          textScale: i == 0 ? 1.6 : 1,
+        );
+        await tester.pump(const Duration(seconds: 1));
+        expect(tester.takeException(), isNull);
+        if (part == Part.left) await shoot(tester, 'phone-song-long-$i');
+        await tester.pumpWidget(const SizedBox());
+      }
+    }
+  });
+
   testWidgets('two phones', (tester) async {
-    final speaker = FakeSpeaker(first: const SpeakerState(phase: Phase.connected, laptop: 'VIGNESH', buttonsWork: true, part: Part.left));
+    final speaker = FakeSpeaker(
+      first: const SpeakerState(phase: Phase.connected, laptop: 'VIGNESH', buttonsWork: true, part: Part.left),
+    );
     await show(tester, speaker);
     expect(find.text('Ready for the left side from'), findsOneWidget);
     for (var i = 0; i < 40; i++) {
@@ -287,7 +354,12 @@ void main() {
   });
 
   testWidgets('an older laptop app gets no buttons', (tester) async {
-    await show(tester, FakeSpeaker(first: const SpeakerState(phase: Phase.connected, laptop: 'VIGNESH')));
+    await show(
+      tester,
+      FakeSpeaker(
+        first: const SpeakerState(phase: Phase.connected, laptop: 'VIGNESH'),
+      ),
+    );
     expect(find.byTooltip('Next'), findsNothing);
   });
 
@@ -300,9 +372,36 @@ void main() {
   });
 
   testWidgets('sideways fits', (tester) async {
-    await show(tester, FakeSpeaker(saved: [asus], first: connected), size: const Size(780, 360));
+    await show(
+      tester,
+      FakeSpeaker(saved: [asus], first: connected),
+      size: const Size(780, 360),
+    );
     expect(tester.takeException(), isNull);
     await shoot(tester, 'phone-sideways');
+  });
+
+  test('a song from Kotlin keeps its picture between events', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockStreamHandler(
+      const EventChannel('bluespeaker/state'),
+      MockStreamHandler.inline(
+        onListen: (_, events) {
+          for (final (id, bytes) in [(0, null), (7, [1, 2]), (7, [1, 2]), (8, [3])]) {
+            events.success({
+              'phase': 'CONNECTED', 'laptop': 'X', 'held': false, 'problem': null, 'buttonsWork': true, 'hasNext': true, 'hasPrevious': true, 'part': 'BOTH',
+              'song': {'title': 'T', 'artist': 'A', 'cover': bytes == null ? null : Uint8List.fromList(bytes), 'coverId': id},
+            });
+          }
+          events.endOfStream();
+        },
+      ),
+    );
+    final songs = await Speaker().states.map((state) => state.song!).toList();
+    expect(songs.map((song) => song.cover), [null, [1, 2], [1, 2], [3]]);
+    expect(identical(songs[1].cover, songs[2].cover), isTrue);
+    expect((songs[0].title, songs[0].artist), ('T', 'A'));
   });
 
   test('names from Kotlin are understood', () async {
@@ -312,8 +411,26 @@ void main() {
       const EventChannel('bluespeaker/state'),
       MockStreamHandler.inline(
         onListen: (_, events) {
-          for (final name in ['LAPTOP_QUIT', 'LAPTOP_DISCONNECTED', 'ANOTHER_PHONE', 'REMOVED', 'UNKNOWN_KEY', 'LAPTOP_IS_NEWER', 'LAPTOP_IS_OLDER', 'NOT_FOUND']) {
-            events.success({'phase': 'OFF', 'laptop': 'X', 'held': false, 'problem': name, 'buttonsWork': false, 'hasNext': true, 'hasPrevious': true, 'part': 'BOTH'});
+          for (final name in [
+            'LAPTOP_QUIT',
+            'LAPTOP_DISCONNECTED',
+            'ANOTHER_PHONE',
+            'REMOVED',
+            'UNKNOWN_KEY',
+            'LAPTOP_IS_NEWER',
+            'LAPTOP_IS_OLDER',
+            'NOT_FOUND',
+          ]) {
+            events.success({
+              'phase': 'OFF',
+              'laptop': 'X',
+              'held': false,
+              'problem': name,
+              'buttonsWork': false,
+              'hasNext': true,
+              'hasPrevious': true,
+              'part': 'BOTH',
+            });
           }
           events.endOfStream();
         },

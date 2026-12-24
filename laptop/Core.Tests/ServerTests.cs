@@ -28,7 +28,7 @@ public sealed class ServerTests : IDisposable
         readonly Socket _socket = new(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp) { ReceiveTimeout = 1500 };
         readonly EndPoint _laptop;
         readonly byte[] _secret, _id;
-        ulong _pings, _resends;
+        ulong _pings, _resends, _wants;
         PacketCipher? _in, _out;
         public byte[] HelloPacket { get; }
 
@@ -79,6 +79,17 @@ public sealed class ServerTests : IDisposable
             BinaryPrimitives.WriteUInt64BigEndian(body, first);
             body[8] = count;
             Send(_out!.Seal(Protocol.Resend, _resends++, body));
+        }
+
+        public void WantSong(params byte[] songAndPieces) => Send(_out!.Seal(Protocol.WantSong, _wants++, songAndPieces));
+
+        /// <summary>Collects one kind of packet until it is quiet.</summary>
+        public List<byte[]> All(byte wanted)
+        {
+            var bodies = new List<byte[]>();
+            while (Next(150) is { } packet)
+                if (_in!.Open(packet, out byte type, out _) is { } body && type == wanted) bodies.Add(body);
+            return bodies;
         }
 
         public void Bye() => Send(_out!.Seal(Protocol.PhoneBye, 0, []));
@@ -348,6 +359,45 @@ public sealed class ServerTests : IDisposable
         Assert.Equal(1 | 4 | 8, Player());
         _server.Player = null;
         Assert.Equal(0, Player());
+    }
+
+    [Fact]
+    public void ThePhoneFetchesTheSongInPieces()
+    {
+        using FakePhone phone = Connected();
+        byte Number() { phone.Ping(); return phone.Wait(Protocol.Status, last: true)!.Value.Body[42]; }
+        Assert.Equal(0, Number());
+
+        byte[] cover = RandomNumberGenerator.GetBytes(9500);
+        _server.Song = new Song("Über den Wolken", "Reinhard", cover);
+        // Nothing goes out unasked: an older phone app would not know what it is.
+        Assert.Empty(phone.All(Protocol.SongPiece));
+        byte song = Number();
+        Assert.NotEqual(0, song);
+
+        phone.WantSong(song, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9);
+        List<byte[]> pieces = phone.All(Protocol.SongPiece);
+        Assert.Equal(8, pieces.Count); // no more at a time, so the sound does not wait
+        phone.WantSong(song, 8, 9, 200);
+        pieces.AddRange(phone.All(Protocol.SongPiece));
+        Assert.All(pieces, p => Assert.Equal((song, (byte)10), (p[0], p[2])));
+        Assert.Equal(Enumerable.Range(0, 10), pieces.Select(p => (int)p[1]));
+        byte[] whole = [.. pieces.SelectMany(p => p[3..])];
+        Assert.Equal([0, 16, .. "Über den Wolken"u8, 0, 8, .. "Reinhard"u8, .. cover], whole);
+
+        _server.Song = new Song("Next", "", null);
+        phone.WantSong(song, 0); // the song that just ended
+        Assert.Empty(phone.All(Protocol.SongPiece));
+        Assert.NotEqual(song, Number());
+        _server.Song = null;
+        Assert.Equal(0, Number());
+    }
+
+    [Fact]
+    public void LongSongTextIsCutBetweenCharacters()
+    {
+        byte[] piece = new Song(new string('அ', 200), "x", new byte[300_000]).ToPieces().Single(); // the cover is too big to send
+        Assert.Equal(new string('அ', 100), Encoding.UTF8.GetString(piece, 2, BinaryPrimitives.ReadUInt16BigEndian(piece)));
     }
 
     /// <summary>What a current phone app adds to PING: volume, last request, press number, button, needed delay.</summary>

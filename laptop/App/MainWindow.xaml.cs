@@ -19,6 +19,7 @@ public partial class MainWindow : Window
 
     readonly LaptopMute _mute;
     readonly PlayerWatch _player;
+    readonly SongWatch _song;
     readonly VolumeKeys _keys;
     int _volumeBeforeMute;
     static readonly SoundApp AllApps = new("", "All apps");
@@ -67,6 +68,7 @@ public partial class MainWindow : Window
                 Refresh();
             });
         });
+        _song = new SongWatch(song => _server.Song = song);
         Refresh();
 
         OnSwitch(MuteSwitch, on => { settings.MuteLaptop = on; settings.Save(); Refresh(); });
@@ -201,6 +203,7 @@ public partial class MainWindow : Window
         NetworkChange.NetworkAddressChanged -= OnNetworkChanged;
         _keys.Set(false);
         _player.Dispose();
+        _song.Dispose();
         _server.Dispose();
         _mute.Dispose();
     }

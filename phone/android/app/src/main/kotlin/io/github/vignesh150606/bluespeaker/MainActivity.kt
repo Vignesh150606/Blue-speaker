@@ -117,6 +117,10 @@ class MainActivity : FlutterActivity() {
         "phase" to state.phase.name, "laptop" to state.laptop, "held" to state.held, "problem" to state.problem,
         "buttonsWork" to state.buttonsWork, "part" to state.part.name,
         "hasNext" to (state.player?.hasNext ?: true), "hasPrevious" to (state.player?.hasPrevious ?: true),
+        "song" to state.song?.let {
+            // The number tells the screen that it is the same picture as before.
+            mapOf("title" to it.title, "artist" to it.artist, "cover" to it.cover, "coverId" to System.identityHashCode(it.cover))
+        },
     )
 
     private fun pair(text: String): String = when (val result = PairingCode.parse(text)) {

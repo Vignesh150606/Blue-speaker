@@ -9,6 +9,7 @@ import io.github.vignesh150606.bluespeaker.engine.Mode
 import io.github.vignesh150606.bluespeaker.engine.Part
 import io.github.vignesh150606.bluespeaker.engine.Player
 import io.github.vignesh150606.bluespeaker.engine.Playout
+import io.github.vignesh150606.bluespeaker.engine.Song
 
 /** What the speaker is doing. Shared by the service, which changes it, and the screen, which shows it. */
 object Speaker {
@@ -27,6 +28,8 @@ object Speaker {
         val part: Part = Part.BOTH,
         /** What the laptop's player does, or null if the laptop does not know. */
         val player: Player? = null,
+        /** What the laptop plays, or null if its player does not say. */
+        val song: Song? = null,
     )
 
     private val main = Handler(Looper.getMainLooper())

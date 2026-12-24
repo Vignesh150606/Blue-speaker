@@ -113,7 +113,7 @@ public sealed class SpeakerServer : IDisposable
             foreach (PhoneSession session in _playing)
             {
                 if (session.Volume is { } volume) session.AskForVolume(volume + now - before);
-                session.SendStatus(_idle, Due(), _player);
+                session.SendStatus(_idle, Due(), _player, _songNumber);
             }
         }
     }
@@ -129,6 +129,27 @@ public sealed class SpeakerServer : IDisposable
             {
                 if (_closing || _player == value) return;
                 _player = value;
+                SendStatuses();
+            }
+        }
+    }
+
+    /// <summary>Changes with every song, so the phone notices. 0 means there is none.</summary>
+    byte _songNumber, _lastSongNumber;
+    byte[][] _songPieces = [];
+
+    /// <summary>What the player says it plays, for the phones to show. Null for nothing.</summary>
+    public Song? Song
+    {
+        set
+        {
+            byte[][] pieces = value?.ToPieces() ?? [];
+            lock (_gate)
+            {
+                if (_closing) return;
+                _songPieces = pieces;
+                if (value is not null) _lastSongNumber = _lastSongNumber == 255 ? (byte)1 : (byte)(_lastSongNumber + 1);
+                _songNumber = value is null ? (byte)0 : _lastSongNumber;
                 SendStatuses();
             }
         }
@@ -214,7 +235,7 @@ public sealed class SpeakerServer : IDisposable
     void SendStatuses()
     {
         long due = Due();
-        foreach (PhoneSession session in _playing) session.SendStatus(_idle, due, _player);
+        foreach (PhoneSession session in _playing) session.SendStatus(_idle, due, _player, _songNumber);
     }
 
     // ---- Playing in step ----
@@ -459,7 +480,8 @@ public sealed class SpeakerServer : IDisposable
                 byte type = session.Receive(packet, from);
                 if (session.Volume != before) volume = session.Volume;
                 button = session.TakePress();
-                if (type == Protocol.Ping) session.SendStatus(_idle, Due(), _player);
+                if (type == Protocol.Ping) session.SendStatus(_idle, Due(), _player, _songNumber);
+                if (type == Protocol.WantSong) session.SendWantedPieces(_songNumber, _songPieces);
                 if (type == Protocol.PhoneBye)
                 {
                     Remove(session, null);

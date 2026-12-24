@@ -20,12 +20,25 @@ enum MediaButton { playPause, next, previous }
 /// gets, bass and treble in decibels, and how much earlier to play next to a second phone.
 typedef Sound = ({int volume, int bass, int treble, bool canGoLouder, int earlierMs});
 
+/// What the laptop plays, as its player names it. The cover is a JPEG, and may come a moment later.
+typedef Song = ({String title, String artist, Uint8List? cover});
+
 /// Loudness from 0 to 1, delay behind the laptop, how often the sound has stopped, and
 /// whether the laptop has made any sound just now.
 typedef Meter = ({double level, int delayMs, int interruptions, bool playing});
 
 class SpeakerState {
-  const SpeakerState({this.phase = Phase.off, this.laptop = '', this.held = false, this.problem, this.buttonsWork = false, this.part = Part.both, this.hasNext = true, this.hasPrevious = true});
+  const SpeakerState({
+    this.phase = Phase.off,
+    this.laptop = '',
+    this.held = false,
+    this.problem,
+    this.buttonsWork = false,
+    this.part = Part.both,
+    this.hasNext = true,
+    this.hasPrevious = true,
+    this.song,
+  });
 
   final Phase phase;
   final String laptop;
@@ -40,6 +53,9 @@ class SpeakerState {
   /// Whether the laptop's player has something to skip to. True if the laptop cannot tell.
   final bool hasNext, hasPrevious;
   final Part part;
+
+  /// Null if nothing plays, or the laptop cannot tell.
+  final Song? song;
 }
 
 /// Talks to the Kotlin side, which does all the real work.
@@ -59,8 +75,22 @@ class Speaker {
       hasNext: map['hasNext'] as bool,
       hasPrevious: map['hasPrevious'] as bool,
       part: _parse(Part.values, map['part'] as String)!,
+      song: _song(map['song'] as Map?),
     );
   });
+
+  int _coverId = 0;
+  Uint8List? _cover;
+
+  Song? _song(Map? map) {
+    if (map == null) return null;
+    // Every event brings a new copy. Keeping the old one saves drawing the same picture again.
+    if (map['coverId'] != _coverId) {
+      _coverId = map['coverId'] as int;
+      _cover = map['cover'] as Uint8List?;
+    }
+    return (title: map['title'] as String, artist: map['artist'] as String, cover: _cover);
+  }
 
   Stream<Meter> get meter => _meter.receiveBroadcastStream().map((event) {
     final list = event as List;
@@ -72,8 +102,7 @@ class Speaker {
     return [for (final item in list!) (id: item['id'] as String, name: item['name'] as String)];
   }
 
-  Future<PairResult> pair(String code) async =>
-      _parse(PairResult.values, await _calls.invokeMethod<String>('pair', code))!;
+  Future<PairResult> pair(String code) async => _parse(PairResult.values, await _calls.invokeMethod<String>('pair', code))!;
 
   Future<void> connect(String id) => _calls.invokeMethod('connect', id);
   Future<void> disconnect() => _calls.invokeMethod('disconnect');
@@ -95,8 +124,7 @@ class Speaker {
   Future<bool> connectsItself() async => (await _calls.invokeMethod<bool>('connectsItself'))!;
   Future<void> setConnectsItself(bool on) => _calls.invokeMethod('setConnectsItself', on);
 
-  static String _kotlinName(Enum value) =>
-      value.name.replaceAllMapped(RegExp('[A-Z]'), (match) => '_${match[0]}').toUpperCase();
+  static String _kotlinName(Enum value) => value.name.replaceAllMapped(RegExp('[A-Z]'), (match) => '_${match[0]}').toUpperCase();
 
   /// Kotlin writes LAPTOP_QUIT where Dart writes laptopQuit.
   static T? _parse<T extends Enum>(List<T> values, String? name) {

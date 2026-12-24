@@ -10,6 +10,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.drawable.Icon
 import android.media.AudioFocusRequest
 import android.media.AudioManager
@@ -30,6 +32,7 @@ import io.github.vignesh150606.bluespeaker.engine.Laptop
 import io.github.vignesh150606.bluespeaker.engine.MediaButton
 import io.github.vignesh150606.bluespeaker.engine.Part
 import io.github.vignesh150606.bluespeaker.engine.Player
+import io.github.vignesh150606.bluespeaker.engine.Song
 import io.github.vignesh150606.bluespeaker.engine.SpeakerClient
 import io.github.vignesh150606.bluespeaker.engine.SpeakerListener
 import io.github.vignesh150606.bluespeaker.engine.StopReason
@@ -45,6 +48,7 @@ class SpeakerService : Service() {
     private lateinit var multicastLock: WifiManager.MulticastLock
     private var client: SpeakerClient? = null
     private lateinit var session: MediaSession
+    private var cover: Bitmap? = null
     private val main = Handler(Looper.getMainLooper())
     private var shown = ""
 
@@ -138,11 +142,20 @@ class SpeakerService : Service() {
                 main.post(watchSound) // now, not at its next turn
             }
 
+            override fun onSong(song: Song?) {
+                val picture = song?.cover?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
+                ifCurrent {
+                    cover = picture
+                    Speaker.update { it.copy(song = song) }
+                    main.post(watchSound)
+                }
+            }
+
             override fun onPart(part: Part) = ifCurrent { Speaker.update { it.copy(part = part) } }
 
             override fun onWaiting() = ifCurrent {
                 rest()
-                Speaker.update { it.copy(phase = Phase.WAITING, held = false, problem = null, buttonsWork = false, part = Part.BOTH, player = null) }
+                Speaker.update { it.copy(phase = Phase.WAITING, held = false, problem = null, buttonsWork = false, part = Part.BOTH, player = null, song = null) }
                 show("Waiting for ${Speaker.state.laptop}")
             }
 
@@ -220,13 +233,21 @@ class SpeakerService : Service() {
                 (if (next) PlaybackState.ACTION_SKIP_TO_NEXT else 0L) or (if (previous) PlaybackState.ACTION_SKIP_TO_PREVIOUS else 0L),
         )
         session.setPlaybackState(state.build())
-        session.setMetadata(MediaMetadata.Builder().putString(MediaMetadata.METADATA_KEY_TITLE, text).build())
+        val song = Speaker.state.song?.takeIf { Speaker.state.phase == Phase.CONNECTED }
+        val picture = cover.takeIf { song != null }
+        val title = song?.title ?: text
+        val below = song?.artist?.ifEmpty { null } ?: text
+        val data = MediaMetadata.Builder().putString(MediaMetadata.METADATA_KEY_TITLE, title)
+        if (song != null) data.putString(MediaMetadata.METADATA_KEY_ARTIST, below)
+        if (picture != null) data.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, picture)
+        session.setMetadata(data.build())
 
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val notification = Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle("Blue Speaker")
-            .setContentText(text)
+            .setContentTitle(song?.title ?: "Blue Speaker")
+            .setContentText(below)
+            .setLargeIcon(picture)
             .setContentIntent(open)
             .setOngoing(true)
         if (buttons) {
@@ -253,10 +274,13 @@ class SpeakerService : Service() {
     /** Keeps the play button on the lock screen in step with the sound. */
     private val watchSound = object : Runnable {
         private var last = ""
+        private var lastSong: Song? = null
         override fun run() {
-            val now = "${Speaker.playing} ${Speaker.state.player} ${Speaker.state.buttonsWork}"
-            if (now != last && client != null) show(shown)
+            val now = "${Speaker.playing} ${Speaker.state.player} ${Speaker.state.buttonsWork} ${Speaker.state.phase}"
+            val song = Speaker.state.song
+            if ((now != last || song !== lastSong) && client != null) show(shown)
             last = now
+            lastSong = song
             main.removeCallbacks(this) // so that asking for it early does not start a second round
             main.postDelayed(this, 500)
         }

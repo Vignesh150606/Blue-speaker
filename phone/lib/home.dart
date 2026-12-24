@@ -37,10 +37,7 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void initState() {
     super.initState();
-    _lifecycle = AppLifecycleListener(
-      onShow: () => _setVisible(true),
-      onHide: () => _setVisible(false),
-    );
+    _lifecycle = AppLifecycleListener(onShow: () => _setVisible(true), onHide: () => _setVisible(false));
     _states = widget.speaker.states.listen((state) {
       // The sound settings make no sense without a laptop.
       if (mounted && _state.phase == Phase.connected && state.phase != Phase.connected) {
@@ -154,11 +151,7 @@ class _HomeScreenState extends State<HomeScreen> {
         onDisconnect: widget.speaker.disconnect,
       ),
       Phase.waiting => _Waiting(laptop: _state.laptop, onStop: widget.speaker.disconnect),
-      Phase.searching || Phase.reconnecting => _Searching(
-        key: ValueKey(phase),
-        state: _state,
-        onCancel: widget.speaker.disconnect,
-      ),
+      Phase.searching || Phase.reconnecting => _Searching(key: ValueKey(phase), state: _state, onCancel: widget.speaker.disconnect),
       Phase.off => _Off(
         problem: _state.problem,
         connectsItself: _connectsItself,
@@ -198,18 +191,18 @@ class _HomeScreenState extends State<HomeScreen> {
             );
           }
           // Leave room for the controls, and for large text.
-          final share = MediaQuery.textScalerOf(context).scale(1) > 1.2 ? 0.3 : phase == Phase.connected ? 0.45 : 0.54;
+          final share = MediaQuery.textScalerOf(context).scale(1) > 1.2
+              ? 0.3
+              : phase == Phase.connected
+              ? 0.45
+              : 0.54;
           return SingleChildScrollView(
             child: ConstrainedBox(
               constraints: BoxConstraints(minHeight: box.maxHeight),
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  SizedBox(
-                    height: min(box.maxHeight * share, box.maxWidth * 1.11),
-                    width: box.maxWidth,
-                    child: grille(upright: true),
-                  ),
+                  SizedBox(height: min(box.maxHeight * share, box.maxWidth * 1.11), width: box.maxWidth, child: grille(upright: true)),
                   const SizedBox(height: 24),
                   padded,
                 ],
@@ -244,10 +237,7 @@ class _Off extends StatelessWidget {
   final ValueChanged<Laptop> onForget;
 
   (String, String) get _words => switch (problem) {
-    null when laptops?.isEmpty ?? true => (
-      'Make this phone your laptop\u2019s speaker',
-      'Open Blue Speaker on your laptop, then scan the code it shows.',
-    ),
+    null when laptops?.isEmpty ?? true => ('Make this phone your laptop\u2019s speaker', 'Open Blue Speaker on your laptop, then scan the code it shows.'),
     null => ('Choose a laptop', 'Blue Speaker has to be open on it.'),
     Problem.notFound => (
       'Could not find $laptop',
@@ -276,7 +266,9 @@ class _Off extends StatelessWidget {
         for (final item in known) _LaptopRow(laptop: item, onConnect: () => onConnect(item), onForget: () => onForget(item)),
         if (known.isNotEmpty) ...[
           DecoratedBox(
-            decoration: const BoxDecoration(border: Border(top: BorderSide(color: Shade.hole))),
+            decoration: const BoxDecoration(
+              border: Border(top: BorderSide(color: Shade.hole)),
+            ),
             child: SwitchListTile(
               value: connectsItself,
               onChanged: onConnectsItself,
@@ -287,19 +279,13 @@ class _Off extends StatelessWidget {
               inactiveThumbColor: Shade.felt,
               trackOutlineColor: const WidgetStatePropertyAll(Colors.transparent),
               title: const Text('Connect by itself', style: Lettering.strong),
-              subtitle: Text(
-                'When you open this app, and when ${known.first.name} comes back.',
-                style: Lettering.body.copyWith(fontSize: 15),
-              ),
+              subtitle: Text('When you open this app, and when ${known.first.name} comes back.', style: Lettering.body.copyWith(fontSize: 15)),
             ),
           ),
           const SizedBox(height: 12),
         ],
         FilledButton(onPressed: onScan, child: Text(known.isEmpty ? 'Scan code' : 'Scan another laptop')),
-        if (known.isEmpty) ...[
-          const SizedBox(height: 14),
-          Text('Get the laptop app at $websiteAddress', style: Lettering.body.copyWith(fontSize: 15)),
-        ],
+        if (known.isEmpty) ...[const SizedBox(height: 14), Text('Get the laptop app at $websiteAddress', style: Lettering.body.copyWith(fontSize: 15))],
       ],
     );
   }
@@ -332,7 +318,9 @@ class _LaptopRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => DecoratedBox(
-    decoration: const BoxDecoration(border: Border(top: BorderSide(color: Shade.hole))),
+    decoration: const BoxDecoration(
+      border: Border(top: BorderSide(color: Shade.hole)),
+    ),
     child: Row(
       children: [
         Expanded(
@@ -450,69 +438,134 @@ class _Playing extends StatelessWidget {
   final VoidCallback onDisconnect;
 
   @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      ValueListenableBuilder(
-        valueListenable: playing,
-        builder: (_, on, _) {
-          final lit = on && !state.held;
-          return Row(
-            children: [
-              AnimatedContainer(
-                duration: const Duration(milliseconds: 200),
-                width: 12,
-                height: 12,
-                decoration: BoxDecoration(color: lit ? Shade.lamp : Shade.hole, shape: BoxShape.circle),
-              ),
-              const SizedBox(width: 10),
-              Flexible(
-                child: Text(
-                  state.held
-                      ? 'Paused on this phone'
-                      : switch (state.part) {
-                          Part.both => lit ? 'Playing sound from' : 'Ready for sound from',
-                          Part.left => lit ? 'Playing the left side from' : 'Ready for the left side from',
-                          Part.right => lit ? 'Playing the right side from' : 'Ready for the right side from',
-                        },
-                  style: Lettering.body,
-                ),
-              ),
-            ],
-          );
-        },
-      ),
-      const SizedBox(height: 6),
-      _Title(state.laptop),
-      const SizedBox(height: 8),
-      if (state.held)
-        const Text('Another app, a call or unplugged headphones paused it.', style: Lettering.body)
-      else
+  Widget build(BuildContext context) {
+    final song = state.song;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
         ValueListenableBuilder(
-          valueListenable: delayMs,
-          builder: (_, ms, _) => Text(ms == null ? '' : 'About $ms ms behind the laptop', style: Lettering.body),
+          valueListenable: playing,
+          builder: (_, on, _) {
+            final lit = on && !state.held;
+            final name = song == null ? '' : ' ${state.laptop}'; // otherwise it is the title below
+            return Row(
+              children: [
+                AnimatedContainer(
+                  duration: const Duration(milliseconds: 200),
+                  width: 12,
+                  height: 12,
+                  decoration: BoxDecoration(color: lit ? Shade.lamp : Shade.hole, shape: BoxShape.circle),
+                ),
+                const SizedBox(width: 10),
+                Flexible(
+                  child: Text(
+                    state.held
+                        ? 'Paused on this phone'
+                        : switch (state.part) {
+                            Part.both => lit ? 'Playing sound from$name' : 'Ready for sound from$name',
+                            Part.left => lit ? 'Playing the left side from$name' : 'Ready for the left side from$name',
+                            Part.right => lit ? 'Playing the right side from$name' : 'Ready for the right side from$name',
+                          },
+                    style: Lettering.body,
+                  ),
+                ),
+              ],
+            );
+          },
         ),
-      const SizedBox(height: 20),
-      if (state.held)
-        FilledButton(onPressed: onResume, child: const Text('Resume'))
-      else ...[
-        if (state.buttonsWork) ...[_Buttons(state: state, playing: playing, onPress: onPress), const SizedBox(height: 12)],
-        VolumeControl(speaker: speaker),
-        const SizedBox(height: 12),
-        _ModeSwitch(mode: mode, onMode: onMode),
+        SizedBox(height: song == null ? 6 : 14),
+        if (song == null) _Title(state.laptop) else _SongTitle(song),
+        const SizedBox(height: 8),
+        if (state.held)
+          const Text('Another app, a call or unplugged headphones paused it.', style: Lettering.body)
+        else
+          ValueListenableBuilder(
+            valueListenable: delayMs,
+            builder: (_, ms, _) => Text(ms == null ? '' : 'About $ms ms behind the laptop', style: Lettering.body),
+          ),
+        const SizedBox(height: 20),
+        if (state.held)
+          FilledButton(onPressed: onResume, child: const Text('Resume'))
+        else ...[
+          if (state.buttonsWork) ...[_Buttons(state: state, playing: playing, onPress: onPress), const SizedBox(height: 12)],
+          VolumeControl(speaker: speaker),
+          const SizedBox(height: 12),
+          _ModeSwitch(mode: mode, onMode: onMode),
+        ],
+        const SizedBox(height: 10),
+        Center(
+          child: Wrap(
+            spacing: 28,
+            children: [
+              TextButton(onPressed: onSound, child: const Text('Sound')),
+              TextButton(onPressed: onDisconnect, child: const Text('Disconnect')),
+            ],
+          ),
+        ),
       ],
-      const SizedBox(height: 10),
-      Center(
-        child: Wrap(
-          spacing: 28,
-          children: [
-            TextButton(onPressed: onSound, child: const Text('Sound')),
-            TextButton(onPressed: onDisconnect, child: const Text('Disconnect')),
-          ],
-        ),
+    );
+  }
+}
+
+/// The cover with the title and artist beside it.
+class _SongTitle extends StatelessWidget {
+  const _SongTitle(this.song);
+
+  final Song song;
+
+  @override
+  Widget build(BuildContext context) {
+    const side = 88.0;
+    final cover = song.cover;
+    return AnimatedSwitcher(
+      duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : const Duration(milliseconds: 250),
+      child: Row(
+        key: ValueKey((song.title, song.artist)),
+        children: [
+          ClipRRect(
+            borderRadius: BorderRadius.circular(8),
+            child: Container(
+              width: side,
+              height: side,
+              color: Shade.hole,
+              child: cover == null
+                  ? const Icon(Icons.music_note, color: Shade.felt, size: 36)
+                  : Image.memory(
+                      cover,
+                      fit: BoxFit.cover,
+                      gaplessPlayback: true,
+                      excludeFromSemantics: true,
+                      errorBuilder: (_, _, _) => const Icon(Icons.music_note, color: Shade.felt, size: 36),
+                    ),
+            ),
+          ),
+          const SizedBox(width: 16),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Semantics(
+                  header: true,
+                  child: Text(
+                    song.title,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    // Taller lines than the other titles: a song may be named in any script.
+                    style: Lettering.title.copyWith(fontSize: 22, height: 1.25),
+                    textScaler: MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.15),
+                  ),
+                ),
+                if (song.artist.isNotEmpty) ...[
+                  const SizedBox(height: 2),
+                  Text(song.artist, maxLines: 1, overflow: TextOverflow.ellipsis, style: Lettering.body),
+                ],
+              ],
+            ),
+          ),
+        ],
       ),
-    ],
-  );
+    );
+  }
 }
 
 /// Controls whatever the laptop is playing. A button the player would ignore is turned off.
@@ -573,10 +626,7 @@ class _ModeSwitch extends StatelessWidget {
     padding: const EdgeInsets.all(4),
     child: Row(
       children: [
-        for (final (value, name, detail) in const [
-          (Mode.video, 'Video', 'Less delay'),
-          (Mode.music, 'Music', 'Fewer gaps'),
-        ])
+        for (final (value, name, detail) in const [(Mode.video, 'Video', 'Less delay'), (Mode.music, 'Music', 'Fewer gaps')])
           Expanded(
             child: Semantics(
               selected: value == mode,
@@ -587,10 +637,7 @@ class _ModeSwitch extends StatelessWidget {
                 child: AnimatedContainer(
                   duration: const Duration(milliseconds: 160),
                   padding: const EdgeInsets.symmetric(vertical: 10),
-                  decoration: BoxDecoration(
-                    color: value == mode ? Shade.paper : Shade.hole,
-                    borderRadius: BorderRadius.circular(7),
-                  ),
+                  decoration: BoxDecoration(color: value == mode ? Shade.paper : Shade.hole, borderRadius: BorderRadius.circular(7)),
                   child: Column(
                     children: [
                       Text(name, style: Lettering.strong.copyWith(color: value == mode ? Shade.text : Shade.paper)),

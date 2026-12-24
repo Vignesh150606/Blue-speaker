@@ -40,6 +40,9 @@ fun main(args: Array<String>) {
         override fun onButtonsWork(work: Boolean) = say("buttons work: $work")
         override fun onPart(part: Part) = say("part: $part")
         override fun onPlayer(player: Player?) = say("player: $player")
+        override fun onSong(song: Song?) = say("song: ${song?.title}, ${song?.artist}, cover ${song?.cover?.size} bytes").also {
+            song?.cover?.let { File(args[1] + ".jpg").writeBytes(it) }
+        }
         override fun onWaiting() = say("waiting")
         override fun onStopped(reason: StopReason) = say("stopped: $reason")
     }
