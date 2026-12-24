@@ -4,6 +4,7 @@ import 'dart:math';
 import 'dart:ui' as ui;
 
 import 'package:blue_speaker/main.dart';
+import 'package:blue_speaker/seek.dart';
 import 'package:blue_speaker/speaker.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -39,6 +40,8 @@ class FakeSpeaker implements Speaker {
   Future<void> disconnect() async => calls.add('disconnect');
   @override
   Future<void> press(MediaButton button) async => calls.add('press ${button.name}');
+  @override
+  Future<void> jump(Duration to) async => calls.add('jump ${to.inSeconds}');
   @override
   Future<void> resume() async => calls.add('resume');
   @override
@@ -262,6 +265,65 @@ void main() {
     expect(find.text('VIGNESH'), findsOneWidget);
   });
 
+  testWidgets('the seek bar follows the song and jumps on letting go', (tester) async {
+    final cover = File('test/cover.jpg').readAsBytesSync();
+    SpeakerState at(int seconds, {String title = 'Harbour Lights', double speed = 0, bool canSeek = true, int length = 208}) => SpeakerState(
+      phase: Phase.connected,
+      laptop: 'VIGNESH',
+      buttonsWork: true,
+      song: (title: title, artist: 'The Paper Boats', cover: cover),
+      timeline: Timeline(position: Duration(seconds: seconds), duration: Duration(seconds: length), speed: speed, canSeek: canSeek),
+    );
+    final speaker = FakeSpeaker(first: at(83));
+    await show(tester, speaker);
+    await tester.runAsync(() => precacheImage(MemoryImage(cover), tester.element(find.text('Harbour Lights'))));
+    speaker.meterEvents.add((level: 0.5, delayMs: 81, interruptions: 0, playing: true));
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('1:23'), findsOneWidget);
+    expect(find.text('3:28'), findsOneWidget);
+    await shoot(tester, 'phone-seek');
+
+    final bar = find.descendant(of: find.byType(SeekBar), matching: find.byType(Slider));
+    final drag = await tester.startGesture(tester.getCenter(bar));
+    await drag.moveBy(const Offset(40, 0));
+    await tester.pump();
+    expect(speaker.calls, isEmpty); // only on letting go
+    speaker.stateEvents.add(at(84));
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('1:24'), findsNothing); // the finger holds it
+    await drag.up();
+    await tester.pump();
+    expect(speaker.calls, hasLength(1));
+    final to = int.parse(speaker.calls.single.replaceFirst('jump ', ''));
+    expect(to, inInclusiveRange(105, 160));
+    expect(find.text(clockTime(Duration(seconds: to))), findsOneWidget); // and does not snap back
+
+    // Another song starts under the finger: letting go must not move that one.
+    speaker.calls.clear();
+    final late = await tester.startGesture(tester.getCenter(bar));
+    await late.moveBy(const Offset(40, 0));
+    speaker.stateEvents.add(at(0, title: 'Low Tide', length: 4000));
+    await tester.pump();
+    await tester.pump();
+    await late.moveBy(const Offset(10, 0));
+    await late.up();
+    await tester.pump(const Duration(seconds: 1));
+    expect(speaker.calls, isEmpty);
+    expect(find.text('0:00'), findsOneWidget);
+    expect(find.text('1:06:40'), findsOneWidget);
+
+    speaker.stateEvents.add(at(10, speed: 1, canSeek: false));
+    await tester.pump();
+    await tester.pump();
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 1100)));
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(find.text('0:11'), findsOneWidget);
+    expect(tester.widget<Slider>(bar).onChanged, isNull);
+    await shoot(tester, 'phone-seek-fixed');
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('a long song title fits everywhere', (tester) async {
     const song = (
       title: 'வெண்மதி வெண்மதியே நில்லு, the very long official lyric video in high quality',
@@ -273,7 +335,14 @@ void main() {
         await show(
           tester,
           FakeSpeaker(
-            first: SpeakerState(phase: Phase.connected, laptop: 'DESKTOP-A1B2C3D4E5', buttonsWork: true, song: song, part: part),
+            first: SpeakerState(
+              phase: Phase.connected,
+              laptop: 'DESKTOP-A1B2C3D4E5',
+              buttonsWork: true,
+              song: song,
+              part: part,
+              timeline: Timeline(position: const Duration(minutes: 70), duration: const Duration(hours: 11), speed: 0),
+            ),
           ),
           size: size,
           textScale: i == 0 ? 1.6 : 1,
@@ -392,13 +461,17 @@ void main() {
             events.success({
               'phase': 'CONNECTED', 'laptop': 'X', 'held': false, 'problem': null, 'buttonsWork': true, 'hasNext': true, 'hasPrevious': true, 'part': 'BOTH',
               'song': {'title': 'T', 'artist': 'A', 'cover': bytes == null ? null : Uint8List.fromList(bytes), 'coverId': id},
+              'timeline': id == 0 ? null : {'position': 5000, 'duration': 9000, 'speed': 0.0, 'canSeek': true},
             });
           }
           events.endOfStream();
         },
       ),
     );
-    final songs = await Speaker().states.map((state) => state.song!).toList();
+    final states = await Speaker().states.toList();
+    final songs = [for (final state in states) state.song!];
+    expect(states.first.timeline, isNull);
+    expect((states.last.timeline!.now.inSeconds, states.last.timeline!.duration.inSeconds), (5, 9));
     expect(songs.map((song) => song.cover), [null, [1, 2], [1, 2], [3]]);
     expect(identical(songs[1].cover, songs[2].cover), isTrue);
     expect((songs[0].title, songs[0].artist), ('T', 'A'));

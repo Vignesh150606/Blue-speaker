@@ -36,6 +36,7 @@ import io.github.vignesh150606.bluespeaker.engine.Song
 import io.github.vignesh150606.bluespeaker.engine.SpeakerClient
 import io.github.vignesh150606.bluespeaker.engine.SpeakerListener
 import io.github.vignesh150606.bluespeaker.engine.StopReason
+import io.github.vignesh150606.bluespeaker.engine.Timeline
 import java.net.InetSocketAddress
 import kotlin.concurrent.thread
 
@@ -89,6 +90,7 @@ class SpeakerService : Service() {
                 override fun onPause() = press(MediaButton.PLAY_PAUSE)
                 override fun onSkipToNext() = press(MediaButton.NEXT)
                 override fun onSkipToPrevious() = press(MediaButton.PREVIOUS)
+                override fun onSeekTo(pos: Long) { client?.jump(pos) }
                 override fun onStop() = stopSelf()
                 override fun onCustomAction(action: String, extras: Bundle?) = stopSelf()
             })
@@ -102,6 +104,7 @@ class SpeakerService : Service() {
         when (intent?.action) {
             ACTION_CONNECT -> connect()
             in MediaButton.entries.map { it.name } -> if (client != null) press(MediaButton.valueOf(intent!!.action!!)) else stopSelf()
+            ACTION_JUMP -> client?.jump(intent!!.getLongExtra("to", 0)) ?: stopSelf()
             ACTION_RESUME -> if (client != null) resume() else stopSelf()
             else -> stopSelf()
         }
@@ -151,11 +154,16 @@ class SpeakerService : Service() {
                 }
             }
 
+            override fun onTimeline(timeline: Timeline?) = ifCurrent {
+                Speaker.update { it.copy(timeline = timeline) }
+                main.post(watchSound)
+            }
+
             override fun onPart(part: Part) = ifCurrent { Speaker.update { it.copy(part = part) } }
 
             override fun onWaiting() = ifCurrent {
                 rest()
-                Speaker.update { it.copy(phase = Phase.WAITING, held = false, problem = null, buttonsWork = false, part = Part.BOTH, player = null, song = null) }
+                Speaker.update { it.copy(phase = Phase.WAITING, held = false, problem = null, buttonsWork = false, part = Part.BOTH, player = null, song = null, timeline = null) }
                 show("Waiting for ${Speaker.state.laptop}")
             }
 
@@ -224,13 +232,16 @@ class SpeakerService : Service() {
         val playing = Speaker.playing
         val next = Speaker.state.player?.hasNext ?: true
         val previous = Speaker.state.player?.hasPrevious ?: true
+        val line = Speaker.state.timeline?.takeIf { Speaker.state.phase == Phase.CONNECTED }
+        val canSeek = line != null && Speaker.state.player?.canSeek == true
         val state = PlaybackState.Builder()
-            .setState(if (playing) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED, PlaybackState.PLAYBACK_POSITION_UNKNOWN, 1f)
+            .setState(if (playing) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED, line?.at(System.nanoTime() / 1_000_000) ?: PlaybackState.PLAYBACK_POSITION_UNKNOWN, if (playing) line?.speed ?: 1f else 0f)
             .addCustomAction(ACTION_STOP, "Disconnect", R.drawable.ic_disconnect)
         val buttons = Speaker.state.buttonsWork
         if (buttons) state.setActions(
             PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE or
-                (if (next) PlaybackState.ACTION_SKIP_TO_NEXT else 0L) or (if (previous) PlaybackState.ACTION_SKIP_TO_PREVIOUS else 0L),
+                (if (next) PlaybackState.ACTION_SKIP_TO_NEXT else 0L) or (if (previous) PlaybackState.ACTION_SKIP_TO_PREVIOUS else 0L) or
+                (if (canSeek) PlaybackState.ACTION_SEEK_TO else 0L),
         )
         session.setPlaybackState(state.build())
         val song = Speaker.state.song?.takeIf { Speaker.state.phase == Phase.CONNECTED }
@@ -240,6 +251,7 @@ class SpeakerService : Service() {
         val data = MediaMetadata.Builder().putString(MediaMetadata.METADATA_KEY_TITLE, title)
         if (song != null) data.putString(MediaMetadata.METADATA_KEY_ARTIST, below)
         if (picture != null) data.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, picture)
+        if (line != null) data.putLong(MediaMetadata.METADATA_KEY_DURATION, line.durationMs)
         session.setMetadata(data.build())
 
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
@@ -276,7 +288,7 @@ class SpeakerService : Service() {
         private var last = ""
         private var lastSong: Song? = null
         override fun run() {
-            val now = "${Speaker.playing} ${Speaker.state.player} ${Speaker.state.buttonsWork} ${Speaker.state.phase}"
+            val now = "${Speaker.playing} ${Speaker.state.player} ${Speaker.state.buttonsWork} ${Speaker.state.phase} ${Speaker.state.timeline}"
             val song = Speaker.state.song
             if ((now != last || song !== lastSong) && client != null) show(shown)
             last = now
@@ -306,6 +318,7 @@ class SpeakerService : Service() {
     companion object {
         private const val CHANNEL = "playing"
         private const val ACTION_CONNECT = "connect"
+        private const val ACTION_JUMP = "jump"
         private const val ACTION_RESUME = "resume"
         private const val ACTION_STOP = "stop"
 
@@ -319,6 +332,11 @@ class SpeakerService : Service() {
 
         fun resume(context: Context) {
             context.startService(Intent(context, SpeakerService::class.java).setAction(ACTION_RESUME))
+        }
+
+        fun jump(context: Context, positionMs: Long) {
+            if (Speaker.state.phase != Phase.CONNECTED) return
+            context.startService(Intent(context, SpeakerService::class.java).setAction(ACTION_JUMP).putExtra("to", positionMs))
         }
 
         fun press(context: Context, button: String) {

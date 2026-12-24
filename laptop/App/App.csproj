@@ -12,7 +12,7 @@
     <AssemblyName>BlueSpeaker</AssemblyName>
     <Product>Blue Speaker</Product>
     <AssemblyTitle>Blue Speaker</AssemblyTitle>
-    <Version>0.4.0</Version>
+    <Version>0.5.0</Version>
     <ApplicationIcon>icon.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>

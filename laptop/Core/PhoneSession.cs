@@ -22,7 +22,8 @@ sealed class PhoneSession : IDisposable
     long _lastPhoneClock, _lastPingCame;
     /// <summary>Numbers each volume the laptop asks for. 0 means it has not asked yet.</summary>
     byte _volumeRequest, _wantedVolume;
-    byte _lastPress;
+    byte _lastPress, _lastJump;
+    uint? _jumpTo;
     MediaButton? _pressed;
     /// <summary>A song number, then the pieces of it that the phone still needs.</summary>
     byte[] _wanted = [];
@@ -82,6 +83,11 @@ sealed class PhoneSession : IDisposable
                     if (Enum.IsDefined((MediaButton)body[13])) _pressed = (MediaButton)body[13];
                 }
                 if (body.Length >= 16) NeededDelayMs = BinaryPrimitives.ReadUInt16BigEndian(body.AsSpan(14));
+                if (body.Length >= 21 && body[16] != 0 && body[16] != _lastJump)
+                {
+                    _lastJump = body[16];
+                    _jumpTo = BinaryPrimitives.ReadUInt32BigEndian(body.AsSpan(17));
+                }
                 break;
             case Protocol.Resend when Active && IsNew(ref _lastResend, counter):
                 ResendAudio(body);
@@ -107,6 +113,14 @@ sealed class PhoneSession : IDisposable
         MediaButton? pressed = _pressed;
         _pressed = null;
         return pressed;
+    }
+
+    /// <summary>The position in the song, in ms, that the phone asked for since the last call, if any.</summary>
+    public uint? TakeJump()
+    {
+        uint? to = _jumpTo;
+        _jumpTo = null;
+        return to;
     }
 
     static bool IsNew(ref ulong? last, ulong counter)
@@ -148,10 +162,9 @@ sealed class PhoneSession : IDisposable
     }
 
     /// <param name="due">When block 0 is due to be heard, by <see cref="SpeakerServer.Clock"/>. 0 while one phone plays alone.</param>
-    /// <param name="song">The current song's number, or 0 for none. The phone asks for what it has not got.</param>
-    public void SendStatus(bool idle, long due, PlayerState? player, byte song)
+    public void SendStatus(bool idle, long due, NowPlaying playing)
     {
-        Span<byte> body = stackalloc byte[43];
+        Span<byte> body = stackalloc byte[54];
         BinaryPrimitives.WriteUInt64BigEndian(body, _nextAudio);
         body[8] = idle ? (byte)1 : (byte)0;
         BinaryPrimitives.WriteInt64BigEndian(body[9..], _lastPhoneClock);
@@ -163,8 +176,12 @@ sealed class PhoneSession : IDisposable
         BinaryPrimitives.WriteUInt32BigEndian(body[21..], (uint)Math.Min(now - _lastPingCame, uint.MaxValue));
         BinaryPrimitives.WriteInt64BigEndian(body[25..], now);
         BinaryPrimitives.WriteInt64BigEndian(body[33..], due == 0 ? 0 : due + FirstBlock * SpeakerServer.BlockUs);
-        body[41] = player is not { } p ? (byte)0 : (byte)(1 | (p.Playing ? 2 : 0) | (p.HasNext ? 4 : 0) | (p.HasPrevious ? 8 : 0));
-        body[42] = song;
+        body[41] = playing.Player is not { } p ? (byte)0 : (byte)(1 | (p.Playing ? 2 : 0) | (p.HasNext ? 4 : 0) | (p.HasPrevious ? 8 : 0) | (p.CanSeek ? 16 : 0));
+        body[42] = playing.Song;
+        body[43] = _lastJump;
+        BinaryPrimitives.WriteUInt32BigEndian(body[44..], playing.Timeline.PositionMs);
+        BinaryPrimitives.WriteUInt32BigEndian(body[48..], playing.Timeline.DurationMs);
+        BinaryPrimitives.WriteUInt16BigEndian(body[52..], playing.Timeline.SpeedPercent);
         Send(_toPhone.Seal(Protocol.Status, _nextStatus++, body));
     }
 
@@ -208,7 +225,10 @@ sealed class PhoneSession : IDisposable
 public enum Part : byte { Both, Left, Right }
 
 /// <summary>What the laptop's player is doing, and which buttons it follows right now.</summary>
-public readonly record struct PlayerState(bool Playing, bool HasNext, bool HasPrevious);
+public readonly record struct PlayerState(bool Playing, bool HasNext, bool HasPrevious, bool CanSeek = false);
+
+/// <param name="Song">The current song's number, or 0 for none. The phone asks for what it has not got.</param>
+readonly record struct NowPlaying(PlayerState? Player, byte Song, Timeline Timeline);
 
 /// <summary>Buttons on the phone that control what the laptop plays.</summary>
 public enum MediaButton : byte { PlayPause = 1, Next = 2, Previous = 3 }

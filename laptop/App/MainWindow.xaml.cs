@@ -58,8 +58,9 @@ public partial class MainWindow : Window
 
         settings.Save(); // keeps the laptop's id from the very first start
         _server.Start();
-        _player = new PlayerWatch(state =>
+        _player = new PlayerWatch((state, reading) =>
         {
+            _server.Follow(reading); // first, so that a pause goes out with the position it stopped at
             _server.Player = state;
             OnUi(() =>
             {
@@ -68,6 +69,7 @@ public partial class MainWindow : Window
                 Refresh();
             });
         });
+        _server.JumpAsked += _player.Jump;
         _song = new SongWatch(song => _server.Song = song);
         Refresh();
 

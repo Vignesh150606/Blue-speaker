@@ -19,6 +19,7 @@ private class LossySocket(private val loss: Double) : DatagramSocket(null as jav
 
 /**
  * Plays from a real laptop program into a WAV file.
+ * Add jump only for a pretend player.
  * Arguments: file holding the pairing code, wav, seconds, loss, clock ppm. Then any of: wait, press,
  * id=<number>, clock=<ms its clock is ahead>, out=<ms from sound to ear>.
  */
@@ -43,6 +44,7 @@ fun main(args: Array<String>) {
         override fun onSong(song: Song?) = say("song: ${song?.title}, ${song?.artist}, cover ${song?.cover?.size} bytes").also {
             song?.cover?.let { File(args[1] + ".jpg").writeBytes(it) }
         }
+        override fun onTimeline(timeline: Timeline?) = say("timeline: $timeline")
         override fun onWaiting() = say("waiting")
         override fun onStopped(reason: StopReason) = say("stopped: $reason")
     }
@@ -67,6 +69,8 @@ fun main(args: Array<String>) {
     for (step in 0 until seconds * 200) {
         // Only on request: these reach whatever the laptop is really playing.
         if (step == 500 && "press" in args) MediaButton.entries.forEach { repeat(2) { _ -> client.press(it) } }
+        // Also only on request: in the real app a jump moves what the laptop plays.
+        if (step == 800 && "jump" in args) client.jump(100_000)
         if (step == seconds * 150) { volume.percent = 20; listener.say("phone buttons: volume 20") }
         val due = begin + (step * 5_000_000L / (1 + ppm / 1e6)).toLong()
         while (true) {

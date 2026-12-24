@@ -60,6 +60,8 @@ public sealed class SpeakerServer : IDisposable
     public event Action<int>? VolumeChanged;
     /// <summary>Someone pressed play, next or previous on the phone.</summary>
     public event Action<MediaButton>? ButtonPressed;
+    /// <summary>A phone asked to go on from this position in the song, in ms.</summary>
+    public event Action<long>? JumpAsked;
 
     public SpeakerServer(ServerOptions options, IAudioSource source, IEnumerable<PairedPhone> phones)
     {
@@ -113,12 +115,25 @@ public sealed class SpeakerServer : IDisposable
             foreach (PhoneSession session in _playing)
             {
                 if (session.Volume is { } volume) session.AskForVolume(volume + now - before);
-                session.SendStatus(_idle, Due(), _player, _songNumber);
+                session.SendStatus(_idle, Due(), Now());
             }
         }
     }
 
     PlayerState? _player;
+    readonly PlayerClock _clock = new();
+
+    NowPlaying Now() => new(_player, _songNumber, _clock.At(Environment.TickCount64));
+
+    /// <summary>
+    /// Tells where the player is in the song. The phones hear it with their next STATUS, and count
+    /// on by themselves until then.
+    /// </summary>
+    public void Follow(PlayerReading? reading)
+    {
+        lock (_gate) _clock.Read(reading, Environment.TickCount64);
+    }
+
 
     /// <summary>Tells the phones what the laptop's player does. Null if that is not known.</summary>
     public PlayerState? Player
@@ -235,7 +250,7 @@ public sealed class SpeakerServer : IDisposable
     void SendStatuses()
     {
         long due = Due();
-        foreach (PhoneSession session in _playing) session.SendStatus(_idle, due, _player, _songNumber);
+        foreach (PhoneSession session in _playing) session.SendStatus(_idle, due, Now());
     }
 
     // ---- Playing in step ----
@@ -471,6 +486,7 @@ public sealed class SpeakerServer : IDisposable
         bool newPhone = false, changed = false;
         int? volume = null;
         MediaButton? button = null;
+        uint? jump = null;
 
         lock (_gate)
         {
@@ -480,7 +496,13 @@ public sealed class SpeakerServer : IDisposable
                 byte type = session.Receive(packet, from);
                 if (session.Volume != before) volume = session.Volume;
                 button = session.TakePress();
-                if (type == Protocol.Ping) session.SendStatus(_idle, Due(), _player, _songNumber);
+                jump = session.TakeJump();
+                if (jump is { } to)
+                {
+                    _clock.Jump(to, Environment.TickCount64);
+                    SendStatuses();
+                }
+                if (type == Protocol.Ping) session.SendStatus(_idle, Due(), Now());
                 if (type == Protocol.WantSong) session.SendWantedPieces(_songNumber, _songPieces);
                 if (type == Protocol.PhoneBye)
                 {
@@ -498,6 +520,7 @@ public sealed class SpeakerServer : IDisposable
         }
 
         if (button is { } pressed) ButtonPressed?.Invoke(pressed);
+        if (jump is { } position) JumpAsked?.Invoke(position);
         if (volume is { } percent) VolumeChanged?.Invoke(percent);
         if (newPhone)
         {

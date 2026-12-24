@@ -9,5 +9,8 @@ server.PairingCodeChanged += () => File.WriteAllText(args[0], server.PairingCode
 server.Start();
 File.WriteAllText(args[0], server.PairingCode());
 Console.WriteLine($"port {server.Port}, addresses: {string.Join(", ", NetworkAddresses.Find().Select(a => $"{a.Address}/{a.Broadcast} rank {a.Rank}"))}");
+// A pretend player, three minutes long. Jumps are only written down, and reach nothing real.
+if (args.Any(a => a.StartsWith("song="))) server.Follow(new PlayerReading(true, 1, 10_000, 180_000, 1, 0));
+server.JumpAsked += to => Console.WriteLine($"jump to {to} ms");
 using var songs = args.FirstOrDefault(a => a.StartsWith("song=")) is { } file ? new Timer(_ => server.Song = new Song($"Test song {Environment.TickCount64 / 1000}", "Nobody", File.ReadAllBytes(file[5..])), null, 0, 1000) : null;
 Thread.Sleep(TimeSpan.FromSeconds(double.Parse(args[1], System.Globalization.CultureInfo.InvariantCulture)));

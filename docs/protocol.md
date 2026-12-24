@@ -66,10 +66,10 @@ and the counter. Each type counts separately, so a nonce is never used twice.
 | Type | Name | From | Encrypted contents |
 |---|---|---|---|
 | 0x10 | AUDIO | laptop | 240 frames of 48 kHz 16-bit stereo, or nothing for silence |
-| 0x11 | STATUS | laptop | next audio counter (8), idle flag (1), time from the last PING (8), volume request number (1), wanted volume in percent (1), last button press done (1), part (1): 0 both sides, 1 left, 2 right, time since the last PING came in, in µs (4), laptop's clock in µs (8), when packet 0 is due to be heard, by that clock (8), player (1): 1 known, plus 2 playing, 4 has a next, 8 has a previous, song number (1): 0 none |
+| 0x11 | STATUS | laptop | next audio counter (8), idle flag (1), time from the last PING (8), volume request number (1), wanted volume in percent (1), last button press done (1), part (1): 0 both sides, 1 left, 2 right, time since the last PING came in, in µs (4), laptop's clock in µs (8), when packet 0 is due to be heard, by that clock (8), player (1): 1 known, plus 2 playing, 4 has a next, 8 has a previous, 16 can jump, song number (1): 0 none, last jump done (1), position in ms (4), length in ms (4): 0 unknown, speed in percent (2): 0 paused |
 | 0x12 | BYE | laptop | reason (1): 1 quit, 2 another phone took over, 3 removed, 4 disconnected on the laptop (since 0.3.0, others count as 1) |
 | 0x13 | SONG PIECE | laptop | song number (1), piece number (1), how many pieces (1), up to 1000 bytes |
-| 0x20 | PING | phone | phone's clock (8), buffered ms (2), volume in percent (1), last volume request followed (1), button press number (1), button (1): 1 play or pause, 2 next, 3 previous, delay this phone needs in ms (2) |
+| 0x20 | PING | phone | phone's clock (8), buffered ms (2), volume in percent (1), last volume request followed (1), button press number (1), button (1): 1 play or pause, 2 next, 3 previous, delay this phone needs in ms (2), jump number (1), position to jump to in ms (4) |
 | 0x21 | RESEND | phone | up to 32 of: first audio counter (8), count (1) |
 | 0x22 | BYE | phone | nothing |
 | 0x23 | WANT SONG | phone | song number (1), then up to 8 piece numbers (1 each) |
@@ -84,6 +84,8 @@ and the counter. Each type counts separately, so a nonce is never used twice.
 - Volume goes to 200 %. Above 100 % the phone adds up to 10 dB of its own.
 - A button press is repeated in every PING until a STATUS says it was done. The laptop does
   each number once. The next press waits for that, so none is lost or done twice.
+- A jump works like a press, but a newer one replaces one that still waits. The position in STATUS is
+  the one at the moment of sending. See [decision 11](decisions/0011-seek-bar.md).
 - The due time is 0 while one phone plays alone. With two, both aim for it, which is what
   keeps them in step. See [decision 9](decisions/0009-two-phones.md).
 - The laptop repeats its last volume request in every STATUS. The phone follows each number

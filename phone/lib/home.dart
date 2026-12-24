@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'grille.dart';
 import 'scan.dart';
+import 'seek.dart';
 import 'sound.dart';
 import 'speaker.dart';
 import 'style.dart';
@@ -194,7 +195,7 @@ class _HomeScreenState extends State<HomeScreen> {
           final share = MediaQuery.textScalerOf(context).scale(1) > 1.2
               ? 0.3
               : phase == Phase.connected
-              ? 0.45
+              ? (_state.timeline == null ? 0.45 : 0.39)
               : 0.54;
           return SingleChildScrollView(
             child: ConstrainedBox(
@@ -440,6 +441,7 @@ class _Playing extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final song = state.song;
+    final line = state.timeline;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -483,10 +485,11 @@ class _Playing extends StatelessWidget {
             valueListenable: delayMs,
             builder: (_, ms, _) => Text(ms == null ? '' : 'About $ms ms behind the laptop', style: Lettering.body),
           ),
-        const SizedBox(height: 20),
+        SizedBox(height: line == null || state.held ? 20 : 6),
         if (state.held)
           FilledButton(onPressed: onResume, child: const Text('Resume'))
         else ...[
+          if (line != null) ...[SeekBar(timeline: line, title: song?.title, onJump: speaker.jump), const SizedBox(height: 6)],
           if (state.buttonsWork) ...[_Buttons(state: state, playing: playing, onPress: onPress), const SizedBox(height: 12)],
           VolumeControl(speaker: speaker),
           const SizedBox(height: 12),

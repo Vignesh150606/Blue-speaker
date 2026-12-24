@@ -11,6 +11,7 @@ import java.nio.ByteOrder
 import java.security.SecureRandom
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicLong
 
 /** A laptop this phone has paired with. */
 class Laptop(val id: ByteArray, val secret: ByteArray, val name: String, val addresses: List<String>, val port: Int)
@@ -37,13 +38,15 @@ interface SpeakerListener {
     fun onPlayer(player: Player?)
     /** What the laptop plays, or null if its player does not say. Comes again when the cover is there. */
     fun onSong(song: Song?)
+    /** Where the song is, or null if its player does not say. Comes again only when counting on would be wrong. */
+    fun onTimeline(timeline: Timeline?)
 }
 
 /** What the laptop's player is doing, and which buttons it follows right now. */
-data class Player(val playing: Boolean, val hasNext: Boolean, val hasPrevious: Boolean) {
+data class Player(val playing: Boolean, val hasNext: Boolean, val hasPrevious: Boolean, val canSeek: Boolean = false) {
     companion object {
         /** Reads the byte in STATUS. */
-        fun of(flags: Int): Player? = if (flags and 1 == 0) null else Player(flags and 2 != 0, flags and 4 != 0, flags and 8 != 0)
+        fun of(flags: Int): Player? = if (flags and 1 == 0) null else Player(flags and 2 != 0, flags and 4 != 0, flags and 8 != 0, flags and 16 != 0)
     }
 }
 
@@ -87,6 +90,11 @@ class SpeakerClient(
     fun press(button: MediaButton) {
         if (presses.size < 5) presses += button
     }
+
+    private val jumpTo = AtomicLong(-1)
+
+    /** Goes on from another position in the song. Only the newest one counts. */
+    fun jump(positionMs: Long) = jumpTo.set(positionMs.coerceAtLeast(0))
 
     fun stop() {
         stopped = true
@@ -133,6 +141,7 @@ class SpeakerClient(
         listener.onPart(Part.BOTH)
         listener.onPlayer(null)
         listener.onSong(null)
+        listener.onTimeline(null)
         return try {
             session.play()
         } catch (_: IOException) {
@@ -223,6 +232,7 @@ class SpeakerClient(
         private var resends = 0L
         private var byes = 0L
         private var wants = 0L
+        private val position = SongPosition(listener::onTimeline)
         private val song = SongFetch({ send(socket, outgoing.seal(Protocol.WANT_SONG, wants++, it), address) }, listener::onSong)
         private var lastStatus = -1L
         /** The last volume request from the laptop that was followed. 0 means none yet. */
@@ -242,6 +252,7 @@ class SpeakerClient(
             var lastHeard = now()
             var nextPing = 0L
             presses.clear()
+            jumpTo.set(-1)
             while (!stopped) {
                 val time = now()
                 if (pressed == null && buttonsWork) {
@@ -250,17 +261,23 @@ class SpeakerClient(
                         nextPing = 0
                     }
                 }
+                val to = jumpTo.getAndSet(-1)
+                if (to >= 0) {
+                    position.jumpTo(to, time)
+                    nextPing = 0
+                }
                 if (time >= nextPing) {
                     nextPing = time + when {
                         pings < 10 -> 50 // a quick start, so that the clocks agree before the first sound
-                        pressed != null -> 100
+                        pressed != null || position.jump != null -> 100
                         playout.due != null -> 250
                         else -> 500
                     }
-                    val body = ByteBuffer.allocate(16).putLong(clock()).putShort(playout.bufferedMs.coerceIn(0, 65535).toShort())
+                    val body = ByteBuffer.allocate(21).putLong(clock()).putShort(playout.bufferedMs.coerceIn(0, 65535).toShort())
                         .put(volume.get().toByte()).put(volumeRequest.toByte())
                         .put(pressNumber.toByte()).put((pressed?.code ?: 0).toByte())
                         .putShort(playout.neededMs.toShort())
+                        .put(position.number.toByte()).putInt((position.jump ?: 0).toInt())
                     send(socket, outgoing.seal(Protocol.PING, pings++, body.array()), address)
                 }
                 val lost = playout.missing(time)
@@ -334,6 +351,9 @@ class SpeakerClient(
             }
             if (body.remaining() < 1) return
             song.announced(body.get().toInt() and 0xff)
+            if (body.remaining() < 11) return
+            val unsigned = { body.int.toLong() and 0xffffffffL }
+            position.heard(body.get().toInt() and 0xff, unsigned(), unsigned(), body.short.toInt() and 0xffff, now())
         }
 
         private fun requestAgain(lost: List<Long>) {

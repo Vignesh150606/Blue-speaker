@@ -394,6 +394,28 @@ public sealed class ServerTests : IDisposable
     }
 
     [Fact]
+    public void ThePhoneSeesThePositionAndJumps()
+    {
+        using FakePhone phone = Connected();
+        var jumps = new List<long>();
+        _server.JumpAsked += jumps.Add;
+        (byte Done, uint Position, uint Duration, ushort Speed) Ping(params byte[] jump)
+        {
+            phone.Ping(volume: [50, 0, 0, 0, 0, 90, .. jump]);
+            byte[] body = phone.Wait(Protocol.Status, last: true)!.Value.Body;
+            return (body[43], BinaryPrimitives.ReadUInt32BigEndian(body.AsSpan(44)), BinaryPrimitives.ReadUInt32BigEndian(body.AsSpan(48)), BinaryPrimitives.ReadUInt16BigEndian(body.AsSpan(52)));
+        }
+        Assert.Equal((0, 0u, 0u, (ushort)0), Ping());
+        _server.Follow(new PlayerReading(false, 1, 7000, 200_000, 1, 0));
+        _server.Player = new PlayerState(Playing: false, HasNext: false, HasPrevious: false, CanSeek: true);
+        Assert.Equal((0, 7000u, 200_000u, (ushort)0), Ping());
+        Assert.Equal((1, 0x0001_0000u, 200_000u, (ushort)0), Ping(1, 0, 1, 0, 0));
+        Ping(1, 0, 1, 0, 0); // repeated, because the answer may have been lost
+        Assert.Equal((2, 200_000u), (Ping(2, 255, 0, 0, 0).Done, Ping().Position));
+        Assert.Equal([0x10000, 0xFF000000], jumps);
+    }
+
+    [Fact]
     public void LongSongTextIsCutBetweenCharacters()
     {
         byte[] piece = new Song(new string('அ', 200), "x", new byte[300_000]).ToPieces().Single(); // the cover is too big to send

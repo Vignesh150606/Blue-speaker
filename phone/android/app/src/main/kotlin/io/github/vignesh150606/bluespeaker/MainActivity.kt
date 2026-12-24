@@ -35,6 +35,7 @@ class MainActivity : FlutterActivity() {
                 }
                 "disconnect" -> { SpeakerService.disconnect(this); result.success(null) }
                 "press" -> { SpeakerService.press(this, call.arguments as String); result.success(null) }
+                "jump" -> { SpeakerService.jump(this, (call.arguments as Number).toLong()); result.success(null) }
                 "resume" -> { SpeakerService.resume(this); result.success(null) }
                 "forget" -> { LaptopStore.get(this).remove(call.arguments as String); result.success(null) }
                 "mode" -> result.success(Speaker.playout.mode.name)
@@ -117,6 +118,9 @@ class MainActivity : FlutterActivity() {
         "phase" to state.phase.name, "laptop" to state.laptop, "held" to state.held, "problem" to state.problem,
         "buttonsWork" to state.buttonsWork, "part" to state.part.name,
         "hasNext" to (state.player?.hasNext ?: true), "hasPrevious" to (state.player?.hasPrevious ?: true),
+        "timeline" to state.timeline?.let {
+            mapOf("position" to it.at(System.nanoTime() / 1_000_000), "duration" to it.durationMs, "speed" to it.speed.toDouble(), "canSeek" to (state.player?.canSeek == true))
+        },
         "song" to state.song?.let {
             // The number tells the screen that it is the same picture as before.
             mapOf("title" to it.title, "artist" to it.artist, "cover" to it.cover, "coverId" to System.identityHashCode(it.cover))

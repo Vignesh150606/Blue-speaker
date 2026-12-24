@@ -23,6 +23,29 @@ typedef Sound = ({int volume, int bass, int treble, bool canGoLouder, int earlie
 /// What the laptop plays, as its player names it. The cover is a JPEG, and may come a moment later.
 typedef Song = ({String title, String artist, Uint8List? cover});
 
+/// Where the song is. Counts on by itself, because the laptop only tells about changes.
+class Timeline {
+  Timeline({required this.position, required this.duration, this.speed = 1, this.canSeek = true});
+
+  static final _clock = Stopwatch()..start();
+
+  /// Where it was when this was made. See [now].
+  final Duration position;
+  final Duration _at = _clock.elapsed;
+  final Duration duration;
+
+  /// 0 while it is paused.
+  final double speed;
+  final bool canSeek;
+
+  Duration get now {
+    final time = position + (_clock.elapsed - _at) * speed;
+    return time > duration ? duration : time;
+  }
+
+  Timeline from(Duration position) => Timeline(position: position, duration: duration, speed: speed, canSeek: canSeek);
+}
+
 /// Loudness from 0 to 1, delay behind the laptop, how often the sound has stopped, and
 /// whether the laptop has made any sound just now.
 typedef Meter = ({double level, int delayMs, int interruptions, bool playing});
@@ -38,6 +61,7 @@ class SpeakerState {
     this.hasNext = true,
     this.hasPrevious = true,
     this.song,
+    this.timeline,
   });
 
   final Phase phase;
@@ -56,6 +80,9 @@ class SpeakerState {
 
   /// Null if nothing plays, or the laptop cannot tell.
   final Song? song;
+
+  /// Null if the player does not say where it is, as with a live stream.
+  final Timeline? timeline;
 }
 
 /// Talks to the Kotlin side, which does all the real work.
@@ -76,6 +103,15 @@ class Speaker {
       hasPrevious: map['hasPrevious'] as bool,
       part: _parse(Part.values, map['part'] as String)!,
       song: _song(map['song'] as Map?),
+      timeline: switch (map['timeline']) {
+        final Map line => Timeline(
+          position: Duration(milliseconds: line['position'] as int),
+          duration: Duration(milliseconds: line['duration'] as int),
+          speed: line['speed'] as double,
+          canSeek: line['canSeek'] as bool,
+        ),
+        _ => null,
+      },
     );
   });
 
@@ -107,6 +143,7 @@ class Speaker {
   Future<void> connect(String id) => _calls.invokeMethod('connect', id);
   Future<void> disconnect() => _calls.invokeMethod('disconnect');
   Future<void> press(MediaButton button) => _calls.invokeMethod('press', _kotlinName(button));
+  Future<void> jump(Duration to) => _calls.invokeMethod('jump', to.inMilliseconds);
   Future<void> resume() => _calls.invokeMethod('resume');
   Future<void> forget(String id) => _calls.invokeMethod('forget', id);
   Future<Mode> mode() async => _parse(Mode.values, await _calls.invokeMethod<String>('mode'))!;
