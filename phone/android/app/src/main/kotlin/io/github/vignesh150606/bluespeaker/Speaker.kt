@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
+import io.github.vignesh150606.bluespeaker.engine.Clue
 import io.github.vignesh150606.bluespeaker.engine.Mode
 import io.github.vignesh150606.bluespeaker.engine.Part
 import io.github.vignesh150606.bluespeaker.engine.Player
@@ -27,6 +28,10 @@ object Speaker {
         val buttonsWork: Boolean = false,
         /** Which side this phone plays, while two play together. */
         val part: Part = Part.BOTH,
+        /** Whether other phones play at the same time. */
+        val together: Boolean = false,
+        /** Why the laptop is most likely not found, or null if there is no telling. */
+        val clue: Clue? = null,
         /** What the laptop's player does, or null if the laptop does not know. */
         val player: Player? = null,
         /** What the laptop plays, or null if its player does not say. */

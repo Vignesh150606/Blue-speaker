@@ -17,6 +17,19 @@ private class LossySocket(private val loss: Double) : DatagramSocket(null as jav
     }
 }
 
+/** The connection check with this computer's networks instead of a phone's. */
+private object ThisComputer : Surroundings {
+    override fun links() = java.net.NetworkInterface.getNetworkInterfaces().toList().filter { it.isUp && !it.isLoopback }.flatMap { it.interfaceAddresses }
+        .filter { it.address is java.net.Inet4Address && it.broadcast != null }.map { LocalLink(it.address, it.networkPrefixLength.toInt()) }
+
+    override fun knock(target: java.net.InetAddress, port: Int): Presence = try {
+        java.net.Socket().use { it.connect(InetSocketAddress(target, port), KNOCK_MS) }
+        Presence.PRESENT
+    } catch (failure: java.io.IOException) {
+        presenceAfter(failure)
+    }
+}
+
 /**
  * Plays from a real laptop program into a WAV file.
  * Add jump only for a pretend player.
@@ -39,7 +52,8 @@ fun main(args: Array<String>) {
         override fun onSearching(again: Boolean) = say("searching again=$again")
         override fun onConnected(laptopName: String, address: InetSocketAddress) = say("connected to $laptopName at $address")
         override fun onButtonsWork(work: Boolean) = say("buttons work: $work")
-        override fun onPart(part: Part) = say("part: $part")
+        override fun onPart(part: Part, together: Boolean) = say("part: $part together=$together")
+        override fun onClue(clue: Clue?) = say("clue: $clue")
         override fun onPlayer(player: Player?) = say("player: $player")
         override fun onSong(song: Song?) = say("song: ${song?.title}, ${song?.artist}, cover ${song?.cover?.size} bytes").also {
             song?.cover?.let { File(args[1] + ".jpg").writeBytes(it) }
@@ -55,8 +69,8 @@ fun main(args: Array<String>) {
     }
     val laptop = Laptop(code.laptopId, code.secret, "laptop", code.addresses, code.port)
     val client = SpeakerClient(laptop, ByteArray(16) { id.toByte() }, if (id == 5L) "Test harness" else "Test phone $id", playout, listener, volume, openSocket = {
-        LossySocket(loss).apply { reuseAddress = true; receiveBufferSize = 512 * 1024; bind(InetSocketAddress(0)) }
-    }, waits = { "wait" in args }, clock = { System.nanoTime() / 1000 + ahead })
+        LossySocket(loss).apply { reuseAddress = true; receiveBufferSize = 512 * 1024; bind(InetSocketAddress(if ("check" in args) Protocol.BEACON_PORT else 0)) }
+    }, around = if ("check" in args) ThisComputer else null, waits = { "wait" in args }, clock = { System.nanoTime() / 1000 + ahead })
     val network = thread { client.run() }
 
     val out = ByteBuffer.allocate(44 + seconds * 192000).order(ByteOrder.LITTLE_ENDIAN)

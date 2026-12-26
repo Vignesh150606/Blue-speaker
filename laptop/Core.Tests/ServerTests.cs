@@ -430,7 +430,7 @@ public sealed class ServerTests : IDisposable
     [Fact]
     public void TwoPhonesPlayOneSideEachInStep()
     {
-        _server.TwoPhones = true;
+        _server.Sharing = Sharing.Sides;
         using FakePhone first = Connected();
         first.Ping(volume: Current(90));
         first.Wait(Protocol.Status);
@@ -470,7 +470,7 @@ public sealed class ServerTests : IDisposable
     [Fact]
     public void PhoneWithAnOlderAppTakesOverInstead()
     {
-        _server.TwoPhones = true;
+        _server.Sharing = Sharing.Sides;
         using FakePhone first = Connected();
         using var second = new FakePhone(_server.Port, _server.PairingSecret, idByte: 2, name: "Galaxy");
         second.Hello();
@@ -482,7 +482,7 @@ public sealed class ServerTests : IDisposable
     [Fact]
     public void ThirdPhoneReplacesTheFirst()
     {
-        _server.TwoPhones = true;
+        _server.Sharing = Sharing.Sides;
         var phones = new List<FakePhone>();
         for (byte i = 1; i <= 3; i++)
         {
@@ -495,5 +495,87 @@ public sealed class ServerTests : IDisposable
         Assert.Equal(["Phone 2", "Phone 3"], _server.Playing.Select(p => p.Name));
         Assert.Equal((byte)ByeReason.AnotherPhone, phones[0].Wait(Protocol.Bye)!.Value.Body[0]);
         phones.ForEach(p => p.Dispose());
+    }
+
+    FakePhone Join(byte id, byte needed = 90)
+    {
+        var phone = new FakePhone(_server.Port, _server.PairingSecret, idByte: id, name: $"Phone {id}");
+        phone.Hello();
+        phone.Ping(volume: Current(needed));
+        phone.Wait(Protocol.Status);
+        return phone;
+    }
+
+    [Fact]
+    public void ARoomOfPhonesPlaysEverythingInStep()
+    {
+        _server.Sharing = Sharing.Room;
+        var phones = new List<FakePhone>();
+        for (byte i = 1; i <= 4; i++)
+        {
+            phones.Add(Join(i, (byte)(80 + i * 10)));
+            _source.Play(1, 3); // so each has heard a different number of packets
+        }
+        Assert.Equal(4, _server.Playing.Count);
+        Assert.All(_server.Playing, p => Assert.Equal(Part.Both, p.Part));
+
+        Thread.Sleep(100);
+        byte[] sound = [.. Enumerable.Range(0, Protocol.AudioBytes).Select(i => (byte)(i % 4 < 2 ? 1 : 2))];
+        _source.Play(sound);
+        var heard = phones.Select(p => p.Wait(Protocol.Audio, last: true)!.Value).ToList();
+        Assert.All(heard, h => Assert.Equal(sound, h.Body));
+        var times = phones.Select((p, i) =>
+        {
+            p.Ping(volume: Current((byte)(90 + i * 10)));
+            (byte part, long due) = Timing(p.Wait(Protocol.Status, last: true)!.Value.Body);
+            Assert.Equal(0, part);
+            Assert.NotEqual(0, due);
+            return due + (long)heard[i].Counter * 5000;
+        }).ToList();
+        Assert.All(times, t => Assert.Equal(times[0], t, 100.0));
+
+        // One leaves. The others keep playing, so they must not be told another time.
+        phones[3].Bye();
+        SpinWait.SpinUntil(() => _server.Playing.Count == 3, 1000);
+        phones[0].Ping(volume: Current(90));
+        (byte _, long after) = Timing(phones[0].Wait(Protocol.Status, last: true)!.Value.Body);
+        Assert.Equal(times[0], after + (long)heard[0].Counter * 5000, 100.0);
+        phones.ForEach(p => p.Dispose());
+    }
+
+    [Fact]
+    public void AnOldPhoneCannotSilenceARoom()
+    {
+        _server.Sharing = Sharing.Room;
+        using FakePhone a = Join(1), b = Join(2);
+        using var old = new FakePhone(_server.Port, _server.PairingSecret, idByte: 3, name: "Old");
+        old.Hello();
+        old.Ping();
+        Assert.Equal((byte)ByeReason.AnotherPhone, old.Wait(Protocol.Bye)!.Value.Body[0]);
+        Assert.Equal(["Phone 1", "Phone 2"], _server.Playing.Select(p => p.Name));
+    }
+
+    [Fact]
+    public void LeavingRoomModeKeepsTheFirstPhones()
+    {
+        _server.Sharing = Sharing.Room;
+        using FakePhone a = Join(1), b = Join(2), c = Join(3);
+        _server.Sharing = Sharing.Sides;
+        Assert.Equal([("Phone 1", Part.Left), ("Phone 2", Part.Right)], _server.Playing.Select(p => (p.Name, p.Part)));
+        Assert.Equal((byte)ByeReason.AnotherPhone, c.Wait(Protocol.Bye)!.Value.Body[0]);
+        _server.Sharing = Sharing.One;
+        Assert.Equal([("Phone 1", Part.Both)], _server.Playing.Select(p => (p.Name, p.Part)));
+    }
+
+    [Fact]
+    public void TurningTheVolumeKeepsTheBalanceBetweenPhones()
+    {
+        _server.Sharing = Sharing.Room;
+        using FakePhone a = Join(1), b = Join(2);
+        _server.SetVolume(_server.Playing[0].Id, 80);
+        _server.SetVolume(_server.Playing[1].Id, 40);
+        Assert.Equal(80, _server.Volume);
+        foreach (int percent in (int[])[100, 7, 0, 3, 60]) _server.SetVolume(percent);
+        Assert.Equal([60, 30], _server.Playing.Select(p => p.Volume));
     }
 }

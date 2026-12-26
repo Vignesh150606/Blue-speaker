@@ -6,12 +6,24 @@ enum Mode { video, music }
 
 enum Problem { laptopQuit, laptopDisconnected, anotherPhone, removed, unknownKey, laptopIsNewer, laptopIsOlder, notFound }
 
+/// Why the laptop is most likely not found.
+enum Clue { noNetwork, otherNetwork, appClosed, notHere, blocked }
+
 enum PairResult { ok, notOurs, newerVersion }
 
 typedef Laptop = ({String id, String name});
 
 /// What this phone plays: everything, or one side while two phones play together.
-enum Part { both, left, right }
+enum Part {
+  both(0),
+  left(1),
+  right(-1);
+
+  const Part(this.side);
+
+  /// Which way the middle of the speaker lies: 1 is the right edge of the phone, -1 the left one.
+  final double side;
+}
 
 /// Buttons that control what the laptop plays.
 enum MediaButton { playPause, next, previous }
@@ -58,6 +70,8 @@ class SpeakerState {
     this.problem,
     this.buttonsWork = false,
     this.part = Part.both,
+    this.together = false,
+    this.clue,
     this.hasNext = true,
     this.hasPrevious = true,
     this.song,
@@ -77,6 +91,12 @@ class SpeakerState {
   /// Whether the laptop's player has something to skip to. True if the laptop cannot tell.
   final bool hasNext, hasPrevious;
   final Part part;
+
+  /// Whether other phones play at the same time.
+  final bool together;
+
+  /// Null if there is no telling. Only while the laptop is not found.
+  final Clue? clue;
 
   /// Null if nothing plays, or the laptop cannot tell.
   final Song? song;
@@ -102,6 +122,8 @@ class Speaker {
       hasNext: map['hasNext'] as bool,
       hasPrevious: map['hasPrevious'] as bool,
       part: _parse(Part.values, map['part'] as String)!,
+      together: map['together'] as bool,
+      clue: _parse(Clue.values, map['clue'] as String?),
       song: _song(map['song'] as Map?),
       timeline: switch (map['timeline']) {
         final Map line => Timeline(
@@ -141,6 +163,8 @@ class Speaker {
   Future<PairResult> pair(String code) async => _parse(PairResult.values, await _calls.invokeMethod<String>('pair', code))!;
 
   Future<void> connect(String id) => _calls.invokeMethod('connect', id);
+  /// Android's own page with Wi-Fi and the hotspot.
+  Future<void> openNetworkSettings() => _calls.invokeMethod('networkSettings');
   Future<void> disconnect() => _calls.invokeMethod('disconnect');
   Future<void> press(MediaButton button) => _calls.invokeMethod('press', _kotlinName(button));
   Future<void> jump(Duration to) => _calls.invokeMethod('jump', to.inMilliseconds);

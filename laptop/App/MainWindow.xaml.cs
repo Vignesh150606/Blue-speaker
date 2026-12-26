@@ -36,7 +36,8 @@ public partial class MainWindow : Window
         _settings = settings;
         _mute = new LaptopMute(settings);
         MuteSwitch.IsChecked = settings.MuteLaptop;
-        TwoPhonesSwitch.IsChecked = settings.TwoPhones;
+        SharingChoice.SelectedIndex = (int)settings.Sharing;
+        RoomList.ItemsSource = _rows;
         AutostartSwitch.IsChecked = Autostart.IsOn;
         _keys = new VolumeKeys(this);
         _keys.StepPressed += direction => ChangeVolume(volume => StepVolume(volume, direction));
@@ -46,9 +47,9 @@ public partial class MainWindow : Window
         var source = _source = new LoopbackSource { Program = settings.SoundFrom?.Program };
         ListApps([]);
         source.ProblemChanged += problem => OnUi(() => { _captureProblem = problem; Refresh(); });
-        _server = new SpeakerServer(new ServerOptions(settings.LaptopId, Environment.MachineName), source, settings.Phones) { TwoPhones = settings.TwoPhones };
+        _server = new SpeakerServer(new ServerOptions(settings.LaptopId, Environment.MachineName), source, settings.Phones) { Sharing = settings.Sharing };
         _server.Level += (left, right) => { _left = left; _right = right; };
-        _server.PlayingChanged += () => OnUi(Refresh);
+        _server.PlayingChanged += () => OnUi(() => { NoticeNewPhones(); Refresh(); });
         _server.VolumeChanged += _ => OnUi(ShowVolume);
         _server.ButtonPressed += MediaKeys.Press;
         _server.PairingCodeChanged += () => OnUi(Refresh);
@@ -74,8 +75,39 @@ public partial class MainWindow : Window
         Refresh();
 
         OnSwitch(MuteSwitch, on => { settings.MuteLaptop = on; settings.Save(); Refresh(); });
-        OnSwitch(TwoPhonesSwitch, on => { settings.TwoPhones = on; settings.Save(); _server.TwoPhones = on; });
         OnSwitch(AutostartSwitch, Autostart.Set);
+    }
+
+    readonly System.Collections.ObjectModel.ObservableCollection<PhoneRow> _rows = [];
+    int _phonesBefore;
+
+    /// <summary>Whether the code is on show for another phone, while the first ones play.</summary>
+    bool _adding;
+
+    /// <summary>Known phones connect without the code, so it need not hide the speaker for them.</summary>
+    bool NeedsNewPhone => _settings.Sharing != Sharing.One && _settings.Phones.Count < 2;
+
+    void NoticeNewPhones()
+    {
+        int now = _server.Playing.Count;
+        if (now > _phonesBefore || now == 0) _adding = _phonesBefore == 0 && now == 1 && NeedsNewPhone; // the next one has to scan the code
+        _phonesBefore = now;
+    }
+
+    void OnSharing(object sender, SelectionChangedEventArgs e)
+    {
+        if (_server is null || SharingChoice.SelectedIndex < 0) return; // still starting
+        _settings.Sharing = (Sharing)SharingChoice.SelectedIndex;
+        _settings.Save();
+        _server.Sharing = _settings.Sharing;
+        _adding = _server.Playing.Count == 1 && NeedsNewPhone;
+        Refresh();
+    }
+
+    void OnAddPhone(object sender, RoutedEventArgs e)
+    {
+        _adding = !_adding;
+        Refresh();
     }
 
     void OnUi(Action action) => Dispatcher.BeginInvoke(action);
@@ -84,12 +116,13 @@ public partial class MainWindow : Window
     void Refresh()
     {
         IReadOnlyList<PlayingPhone> phonesPlaying = [.. _server.Playing.OrderBy(p => p.Part)];
-        bool playing = phonesPlaying.Count > 0, both = phonesPlaying.Count == 2;
-        bool wantsSecond = phonesPlaying.Count == 1 && _settings.TwoPhones; // so keep showing the code
+        bool playing = phonesPlaying.Count > 0, both = phonesPlaying.Count == 2 && _settings.Sharing == Sharing.Sides;
+        int places = _settings.Sharing switch { Sharing.Room => SpeakerServer.MaxRoom, Sharing.Sides => 2, _ => 1 };
+        bool hasRoom = playing && phonesPlaying.Count < places, adding = hasRoom && _adding;
         WaitingPanel.Visibility = playing ? Visibility.Collapsed : Visibility.Visible;
         PlayingPanel.Visibility = playing ? Visibility.Visible : Visibility.Collapsed;
-        CodePlate.Visibility = playing && !wantsSecond ? Visibility.Collapsed : Visibility.Visible;
-        Speaker.Visibility = playing && !wantsSecond ? Visibility.Visible : Visibility.Collapsed;
+        CodePlate.Visibility = playing && !adding ? Visibility.Collapsed : Visibility.Visible;
+        Speaker.Visibility = playing && !adding ? Visibility.Visible : Visibility.Collapsed;
         Sides.Visibility = both ? Visibility.Visible : Visibility.Collapsed;
         Grille.Split = both;
         bool quiet = _playerState is { Playing: false };
@@ -98,11 +131,24 @@ public partial class MainWindow : Window
         PlayingOn.Text = quiet ? "Ready to play on" : "Playing on";
         LeftName.Text = both ? phonesPlaying[0].Name : "";
         RightName.Text = both ? phonesPlaying[1].Name : "";
-        PlayingText.Text = !wantsSecond ? "You can minimise this window, but keep it open."
-            : phonesPlaying[0].CanShare ? "Now connect the second phone. If it is new here, scan the code with it. Until then this one plays both sides."
-            : "Its Blue Speaker app is too old to play together with a second phone. Get the update from " + Website + ".";
+        AddPhone.Visibility = hasRoom ? Visibility.Visible : Visibility.Collapsed;
+        AddPhone.Content = adding ? "Back to the speaker" : "Add a phone";
+        PlayingText.Text = !adding ? "You can minimise this window, but keep it open."
+            : phonesPlaying.All(p => p.CanShare) ? "Open Blue Speaker on the next phone and choose this laptop. If it is new here, scan the code with it. Connect one phone at a time."
+            : "Its Blue Speaker app is too old to play together with other phones. Get the update from " + Website + ".";
         AutostartSwitch.Visibility = playing ? Visibility.Collapsed : Visibility.Visible;
-        PhoneName.Text = both ? "Two phones" : playing ? phonesPlaying[0].Name : "";
+        PhoneName.Text = phonesPlaying.Count > 1 ? $"{phonesPlaying.Count} phones" : playing ? phonesPlaying[0].Name : "";
+        SharingHint.Text = _settings.Sharing switch
+        {
+            Sharing.Sides => "Two phones make one large speaker, with a side each.",
+            Sharing.Room => $"Up to {SpeakerServer.MaxRoom} phones play the same sound at the same time.",
+            _ => "Another phone that connects takes over.",
+        };
+        // A room needs the space for its phones.
+        bool many = phonesPlaying.Count > 2 && !adding;
+        PlayingText.Visibility = many ? Visibility.Collapsed : Visibility.Visible;
+        SharingHint.Visibility = many ? Visibility.Collapsed : Visibility.Visible;
+        ShowRows(phonesPlaying);
         _mute.Set(playing && _settings.MuteLaptop);
         ShowVolume();
 
@@ -114,28 +160,47 @@ public partial class MainWindow : Window
             ? "Open Blue Speaker on the phone and choose this laptop, or scan the code to add another phone."
             : $"Open the Blue Speaker app on your phone and scan the code. Get the app at {Website}.";
 
+        string? wifi = NetworkName.Wifi();
+        NetworkText.Text = wifi is null ? "" : $"This laptop is on the Wi-Fi \u201C{wifi}\u201D. The phone has to be on it too, or be its hotspot.";
+        NetworkText.Visibility = wifi is null ? Visibility.Collapsed : Visibility.Visible;
+
         bool offline = NetworkAddresses.Find().All(a => a.Rank == 2);
         Problem.Text = _captureProblem ??
             (playing && _source.ProgramIsMissing ? $"{_settings.SoundFrom?.Name} is not open on this laptop, so there is nothing to hear yet." : null) ??
             (offline && !playing ? "This laptop is not on a network. Join the same Wi-Fi as the phone, or the phone\u2019s hotspot." : "");
         Problem.Visibility = Problem.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-        if (!playing || wantsSecond) Code.Text = _server.PairingCode();
+        if (!playing || adding) Code.Text = _server.PairingCode();
+    }
+
+    void ShowRows(IReadOnlyList<PlayingPhone> phones)
+    {
+        // Kept while the phones stay the same, so that a slider can be held.
+        if (phones.Count < 2) _rows.Clear();
+        else if (!_rows.Select(r => r.Id).SequenceEqual(phones.Select(p => p.Id)))
+        {
+            _rows.Clear();
+            foreach (PlayingPhone phone in phones) _rows.Add(new PhoneRow(phone, (id, percent) => { _server.SetVolume(id, percent); ShowVolume(); }));
+        }
+        RoomList.Visibility = _rows.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        foreach (PlayingPhone phone in phones)
+            if (phone.Volume is { } volume) _rows.FirstOrDefault(r => r.Id == phone.Id)?.Show(volume);
     }
 
     void ShowVolume()
     {
+        ShowRows([.. _server.Playing.OrderBy(p => p.Part)]);
         int? volume = _server.Volume;
         bool keys = volume is not null && _settings.MuteLaptop;
         _keys.Set(keys);
-        VolumeRow.Visibility = volume is null ? Visibility.Collapsed : Visibility.Visible;
+        Dial.Visibility = Readout.Visibility = volume is null ? Visibility.Collapsed : Visibility.Visible;
         VolumeHint.Text = volume is null ? "Set the volume on the phone. To set it here, update the phone app."
             : volume > 100 ? "Extra loud. Quiet videos gain the most. If it sounds rough, turn it down a little."
-            : volume == 100 && VolumeSlider.Value > 100 ? "The phone gets extra loud only on its own speaker, not on headphones."
-            : keys ? "The volume keys on this laptop now control the phone." : "";
+            : volume == 100 && Dial.Value > 100 ? "The phone gets extra loud only on its own speaker, not on headphones."
+            : keys && _server.Playing.Count == 1 ? "The volume keys on this laptop now control the phone." : "";
         VolumeHint.Visibility = VolumeHint.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         if (volume is null) return;
         _showingVolume = true;
-        VolumeSlider.Value = volume.Value;
+        Dial.Value = volume.Value;
         _showingVolume = false;
         VolumeText.Text = $"{volume} %";
     }
@@ -168,7 +233,7 @@ public partial class MainWindow : Window
         ShowVolume();
     }
 
-    /// <summary>The keys stop at 100 %. Going beyond is a choice made with the slider.</summary>
+    /// <summary>The keys stop at 100 %. Going beyond is a choice made with the dial.</summary>
     static int StepVolume(int volume, int direction) =>
         direction > 0 ? Math.Max(volume, Math.Min(volume + VolumeStep, 100)) : volume - VolumeStep;
 
@@ -179,11 +244,14 @@ public partial class MainWindow : Window
         return 0;
     }
 
-    void OnVolumeSlider(object sender, RoutedPropertyChangedEventArgs<double> e)
+    void OnQuieter(object sender, RoutedEventArgs e) => Dial.Step(-VolumeStep);
+    void OnLouder(object sender, RoutedEventArgs e) => Dial.Step(VolumeStep);
+
+    void OnDial(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
         if (_showingVolume) return;
         int percent = (int)Math.Round(e.NewValue);
-        ChangeVolume(_ => Math.Abs(percent - 100) < 5 ? 100 : percent); // easy to stop exactly at 100
+        ChangeVolume(_ => percent);
     }
 
     void OnDisconnect(object sender, RoutedEventArgs e) => _server.Disconnect();

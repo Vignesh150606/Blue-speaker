@@ -125,6 +125,24 @@ class TogetherTest {
         assertEquals(0, a.playout.interruptions + b.playout.interruptions)
     }
 
+    @Test fun aRoomOfPhonesStaysInStep() {
+        val phones = listOf(
+            Phone(ahead = 0, ppm = 40.0, outputUs = 35_000, seed = 1),
+            Phone(ahead = 9_000_000_000, ppm = -55.0, outputUs = 125_000, seed = 2, loss = 0.02),
+            Phone(ahead = -70_000_000, ppm = 10.0, outputUs = 60_000, seed = 3, loss = 0.01),
+            Phone(ahead = 5_000, ppm = 60.0, outputUs = 90_000, seed = 4, mode = Mode.MUSIC),
+        )
+        for (phone in phones) {
+            for (c in 0 until 4000L) phone.send(c, 400_000 + c / 2 * 10_000)
+            for (t in 0..80L) phone.talk(t * 250_000) { 400_000L + 60_000 + 125_000 + 220_000 }
+            phone.run(20_000_000)
+        }
+        val worst = phones.drop(1).maxOf { phone -> (3..18).maxOf { abs(behind(phones[0], phone, it * 1_000_000L)) } }
+        println("apart: room, worst $worst us")
+        assertTrue(worst < 2000, "apart by $worst us")
+        assertEquals(0, phones.sumOf { it.playout.interruptions })
+    }
+
     @Test fun nudgeMovesOnePhone() {
         val a = Phone(0, 0.0, 50_000, 1)
         val b = Phone(0, 0.0, 50_000, 2).apply { playout.earlierMs = 12 }

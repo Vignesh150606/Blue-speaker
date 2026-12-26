@@ -4,6 +4,7 @@ import 'dart:math';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'dial.dart';
 import 'grille.dart';
 import 'scan.dart';
 import 'seek.dart';
@@ -125,15 +126,28 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget build(BuildContext context) {
     final phase = _state.phase;
     final part = phase == Phase.connected ? _state.part : Part.both;
-    Widget grille({required bool upright}) => ValueListenableBuilder(
-      valueListenable: _playing,
-      builder: (_, playing, _) => Grille(
-        level: phase == Phase.connected ? () => _level : null,
-        searching: phase == Phase.searching || phase == Phase.reconnecting,
-        asleep: phase == Phase.connected && (_state.held || !playing),
-        part: part,
-        upright: upright,
-      ),
+    final top = MediaQuery.paddingOf(context).top;
+    Widget grille({required bool upright}) => Stack(
+      fit: StackFit.expand,
+      children: [
+        ValueListenableBuilder(
+          valueListenable: _playing,
+          builder: (_, playing, _) => Grille(
+            level: phase == Phase.connected ? () => _level : null,
+            searching: phase == Phase.searching || phase == Phase.reconnecting,
+            asleep: phase == Phase.connected && (_state.held || !playing),
+            part: part,
+            upright: upright,
+            dial: phase == Phase.connected,
+            top: top,
+          ),
+        ),
+        // The ring appears while the speaker shrinks into it.
+        AnimatedSwitcher(
+          duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : const Duration(milliseconds: 420),
+          child: phase == Phase.connected ? VolumeDial(speaker: widget.speaker, part: part, top: top) : const SizedBox.expand(),
+        ),
+      ],
     );
     final controls = switch (phase) {
       Phase.connected => _Playing(
@@ -148,13 +162,15 @@ class _HomeScreenState extends State<HomeScreen> {
           widget.speaker.setMode(mode);
         },
         onResume: widget.speaker.resume,
-        onSound: () => showSoundSettings(context, widget.speaker, together: _state.part != Part.both),
+        onSound: () => showSoundSettings(context, widget.speaker, together: _state.together),
         onDisconnect: widget.speaker.disconnect,
       ),
-      Phase.waiting => _Waiting(laptop: _state.laptop, onStop: widget.speaker.disconnect),
-      Phase.searching || Phase.reconnecting => _Searching(key: ValueKey(phase), state: _state, onCancel: widget.speaker.disconnect),
+      Phase.waiting => _Waiting(state: _state, onNetwork: widget.speaker.openNetworkSettings, onStop: widget.speaker.disconnect),
+      Phase.searching || Phase.reconnecting => _Searching(key: ValueKey(phase), state: _state, onNetwork: widget.speaker.openNetworkSettings, onCancel: widget.speaker.disconnect),
       Phase.off => _Off(
         problem: _state.problem,
+        clue: _state.clue,
+        onNetwork: widget.speaker.openNetworkSettings,
         connectsItself: _connectsItself,
         onConnectsItself: (on) {
           setState(() => _connectsItself = on);
@@ -192,19 +208,19 @@ class _HomeScreenState extends State<HomeScreen> {
             );
           }
           // Leave room for the controls, and for large text.
-          final share = MediaQuery.textScalerOf(context).scale(1) > 1.2
-              ? 0.3
-              : phase == Phase.connected
-              ? (_state.timeline == null ? 0.45 : 0.39)
-              : 0.54;
+          final large = MediaQuery.textScalerOf(context).scale(1) > 1.2;
+          final height = phase == Phase.connected
+              // Never too small to turn. On a small phone the rest scrolls.
+              ? max(box.maxHeight * (large ? 0.42 : _state.timeline == null && _state.song == null ? 0.52 : 0.45), min(280.0, box.maxWidth))
+              : min(box.maxHeight * (large ? 0.3 : 0.54), box.maxWidth * 1.11);
           return SingleChildScrollView(
             child: ConstrainedBox(
               constraints: BoxConstraints(minHeight: box.maxHeight),
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  SizedBox(height: min(box.maxHeight * share, box.maxWidth * 1.11), width: box.maxWidth, child: grille(upright: true)),
-                  const SizedBox(height: 24),
+                  SizedBox(height: height, width: box.maxWidth, child: grille(upright: true)),
+                  SizedBox(height: phase == Phase.connected ? 12 : 24),
                   padded,
                 ],
               ),
@@ -219,6 +235,8 @@ class _HomeScreenState extends State<HomeScreen> {
 class _Off extends StatelessWidget {
   const _Off({
     required this.problem,
+    required this.clue,
+    required this.onNetwork,
     required this.connectsItself,
     required this.onConnectsItself,
     required this.laptop,
@@ -229,6 +247,8 @@ class _Off extends StatelessWidget {
   });
 
   final Problem? problem;
+  final Clue? clue;
+  final VoidCallback onNetwork;
   final bool connectsItself;
   final ValueChanged<bool> onConnectsItself;
   final String laptop;
@@ -240,6 +260,7 @@ class _Off extends StatelessWidget {
   (String, String) get _words => switch (problem) {
     null when laptops?.isEmpty ?? true => ('Make this phone your laptop\u2019s speaker', 'Open Blue Speaker on your laptop, then scan the code it shows.'),
     null => ('Choose a laptop', 'Blue Speaker has to be open on it.'),
+    Problem.notFound when clue != null => ('Could not find $laptop', ''),
     Problem.notFound => (
       'Could not find $laptop',
       'Check that Blue Speaker is open on the laptop and that both are on the same Wi-Fi. '
@@ -262,7 +283,7 @@ class _Off extends StatelessWidget {
       children: [
         _Title(title),
         const SizedBox(height: 10),
-        Text(body, style: Lettering.body),
+        if (body.isEmpty) _ClueText(clue: clue!, laptop: laptop, onNetwork: onNetwork) else Text(body, style: Lettering.body),
         const SizedBox(height: 20),
         for (final item in known) _LaptopRow(laptop: item, onConnect: () => onConnect(item), onForget: () => onForget(item)),
         if (known.isNotEmpty) ...[
@@ -343,23 +364,82 @@ class _LaptopRow extends StatelessWidget {
   );
 }
 
-class _Waiting extends StatelessWidget {
-  const _Waiting({required this.laptop, required this.onStop});
+/// Says what is most likely wrong, and the first thing to try.
+class _ClueText extends StatelessWidget {
+  const _ClueText({required this.clue, required this.laptop, required this.onNetwork});
 
+  final Clue clue;
   final String laptop;
+  final VoidCallback onNetwork;
+
+  (String, String) get _words => switch (clue) {
+    Clue.noNetwork => (
+      'This phone is not on a network',
+      'Join the laptop\u2019s Wi-Fi. Or turn on this phone\u2019s hotspot and connect the laptop to it.',
+    ),
+    Clue.otherNetwork => (
+      // An old address proves little: a hotspot hands out new ones each time it starts.
+      'This phone has not met $laptop on this network yet',
+      'Open Blue Speaker on the laptop. If it is open, check that both use the same Wi-Fi. The app on the laptop shows which one it is on.',
+    ),
+    Clue.appClosed => (
+      'Blue Speaker is probably closed on $laptop',
+      'The laptop is on this network, but the app does not answer. Open it there.',
+    ),
+    Clue.notHere => (
+      '$laptop does not answer on this network',
+      'Wake it up and check that it is on the same Wi-Fi as this phone. If it is, that Wi-Fi keeps devices apart, '
+          'as many college and caf\u00e9 networks do. Connect the laptop to this phone\u2019s hotspot instead.',
+    ),
+    Clue.blocked => (
+      '$laptop is here, but something blocks this phone',
+      'A security program on the laptop is the most likely cause. Allow Blue Speaker in it, then open Blue Speaker again.',
+    ),
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    final (cause, fix) = _words;
+    final network = clue == Clue.noNetwork || clue == Clue.otherNetwork || clue == Clue.notHere;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Semantics(liveRegion: true, child: Text(cause, style: Lettering.strong)),
+        const SizedBox(height: 4),
+        Text(fix, style: Lettering.body),
+        if (network)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: TextButton(
+              onPressed: onNetwork,
+              style: TextButton.styleFrom(padding: EdgeInsets.zero),
+              child: const Text('Open network settings', style: TextStyle(decoration: TextDecoration.underline, decorationColor: Shade.paper)),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+class _Waiting extends StatelessWidget {
+  const _Waiting({required this.state, required this.onNetwork, required this.onStop});
+
+  final SpeakerState state;
+  final VoidCallback onNetwork;
   final VoidCallback onStop;
 
   @override
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      _Title('Waiting for $laptop'),
+      _Title('Waiting for ${state.laptop}'),
       const SizedBox(height: 10),
       const Text(
         'Open Blue Speaker on the laptop and it plays here again. '
         'You can leave this app. If your phone is asleep, wake it to connect.',
         style: Lettering.body,
       ),
+      if (state.clue case final clue?) ...[const SizedBox(height: 16), _ClueText(clue: clue, laptop: state.laptop, onNetwork: onNetwork)],
       const SizedBox(height: 24),
       FilledButton(onPressed: onStop, child: const Text('Stop waiting')),
     ],
@@ -367,9 +447,10 @@ class _Waiting extends StatelessWidget {
 }
 
 class _Searching extends StatefulWidget {
-  const _Searching({super.key, required this.state, required this.onCancel});
+  const _Searching({super.key, required this.state, required this.onNetwork, required this.onCancel});
 
   final SpeakerState state;
+  final VoidCallback onNetwork;
   final VoidCallback onCancel;
 
   @override
@@ -400,7 +481,9 @@ class _SearchingState extends State<_Searching> {
       children: [
         _Title(again ? 'Reconnecting to ${widget.state.laptop}' : 'Looking for ${widget.state.laptop}'),
         const SizedBox(height: 10),
-        Text(
+        if (widget.state.clue case final clue?)
+          _ClueText(clue: clue, laptop: widget.state.laptop, onNetwork: widget.onNetwork)
+        else Text(
           _slow
               ? 'Still looking. If this is college or caf\u00e9 Wi-Fi, connect the laptop to this phone\u2019s hotspot instead.'
               : 'This usually takes a second or two.',
@@ -464,6 +547,7 @@ class _Playing extends StatelessWidget {
                     state.held
                         ? 'Paused on this phone'
                         : switch (state.part) {
+                            Part.both when state.together => lit ? 'Playing in step with your other phones' : 'Ready to play with your other phones',
                             Part.both => lit ? 'Playing sound from$name' : 'Ready for sound from$name',
                             Part.left => lit ? 'Playing the left side from$name' : 'Ready for the left side from$name',
                             Part.right => lit ? 'Playing the right side from$name' : 'Ready for the right side from$name',
@@ -478,22 +562,19 @@ class _Playing extends StatelessWidget {
         SizedBox(height: song == null ? 6 : 14),
         if (song == null) _Title(state.laptop) else _SongTitle(song),
         const SizedBox(height: 8),
-        if (state.held)
-          const Text('Another app, a call or unplugged headphones paused it.', style: Lettering.body)
-        else
-          ValueListenableBuilder(
-            valueListenable: delayMs,
-            builder: (_, ms, _) => Text(ms == null ? '' : 'About $ms ms behind the laptop', style: Lettering.body),
-          ),
-        SizedBox(height: line == null || state.held ? 20 : 6),
+        if (state.held) const Text('Another app, a call or unplugged headphones paused it.', style: Lettering.body),
+        SizedBox(height: state.held ? 20 : line == null ? 12 : 4),
         if (state.held)
           FilledButton(onPressed: onResume, child: const Text('Resume'))
         else ...[
           if (line != null) ...[SeekBar(timeline: line, title: song?.title, onJump: speaker.jump), const SizedBox(height: 6)],
-          if (state.buttonsWork) ...[_Buttons(state: state, playing: playing, onPress: onPress), const SizedBox(height: 12)],
-          VolumeControl(speaker: speaker),
-          const SizedBox(height: 12),
+          if (state.buttonsWork) ...[_Buttons(state: state, playing: playing, onPress: onPress), const SizedBox(height: 16)],
           _ModeSwitch(mode: mode, onMode: onMode),
+          const SizedBox(height: 8),
+          ValueListenableBuilder(
+            valueListenable: delayMs,
+            builder: (_, ms, _) => Center(child: Text(ms == null ? '' : 'About $ms ms behind the laptop', style: Lettering.body.copyWith(fontSize: 15))),
+          ),
         ],
         const SizedBox(height: 10),
         Center(

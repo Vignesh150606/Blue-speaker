@@ -6,7 +6,9 @@ hotspot. Encrypted, free, and without an account.
 **Status:** early, but working. It has played on real phones: in step with video, with the screen
 locked, louder than the phone's maximum, on two phones as left and right, with the song's cover,
 and with the seek bar in the app. The seek bar on the lock screen has not been tried yet, and
-connecting by itself has been tested with simulated phones only.
+connecting by itself has been tested with simulated phones only. Version 0.6 is new: the volume
+dial and the connection check work on a real phone, and a room has been joined by one real phone and a
+simulated one. Several real phones have not been heard together in a room yet.
 
 ## What it can do
 
@@ -17,7 +19,9 @@ connecting by itself has been tested with simulated phones only.
 - See how far the song or video is, and jump to another place in it.
 - Adjust bass and treble.
 - Start with Windows, and connect when you open the phone app.
-- Use two phones as left and right speakers.
+- Use two phones as left and right speakers, or up to six for a whole room.
+- Turn the speaker itself to set the volume, for each phone or all at once.
+- Say why the phone cannot connect, and what to do about it.
 
 ## How it works
 
@@ -95,5 +99,8 @@ Why it is built this way, and what was rejected:
 9. [Two phones, left and right](docs/decisions/0009-two-phones.md)
 10. [Song title and cover](docs/decisions/0010-song-and-cover.md)
 11. [The seek bar](docs/decisions/0011-seek-bar.md)
+12. [The phone says why it cannot connect](docs/decisions/0012-connection-check.md)
+13. [A whole room of phones](docs/decisions/0013-whole-room.md)
+14. [The speaker is the volume control](docs/decisions/0014-volume-dial.md)
 
 The packets are described in [docs/protocol.md](docs/protocol.md).

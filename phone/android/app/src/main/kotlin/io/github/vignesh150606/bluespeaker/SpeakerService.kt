@@ -28,6 +28,7 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.Settings
 import io.github.vignesh150606.bluespeaker.Speaker.Phase
+import io.github.vignesh150606.bluespeaker.engine.Clue
 import io.github.vignesh150606.bluespeaker.engine.Laptop
 import io.github.vignesh150606.bluespeaker.engine.MediaButton
 import io.github.vignesh150606.bluespeaker.engine.Part
@@ -126,7 +127,7 @@ class SpeakerService : Service() {
 
             override fun onSearching(again: Boolean) = ifCurrent {
                 show(if (again) "Reconnecting to ${laptop.name}" else "Looking for ${laptop.name}")
-                Speaker.update { it.copy(phase = if (again) Phase.RECONNECTING else Phase.SEARCHING, laptop = laptop.name, problem = null) }
+                Speaker.update { it.copy(phase = if (again) Phase.RECONNECTING else Phase.SEARCHING, laptop = laptop.name, problem = null, clue = null) }
             }
 
             override fun onConnected(laptopName: String, address: InetSocketAddress) = ifCurrent {
@@ -135,7 +136,7 @@ class SpeakerService : Service() {
                 store.save(Laptop(laptop.id, laptop.secret, laptopName, (found + laptop.addresses).distinct().take(5), address.port))
                 if (Speaker.state.phase == Phase.WAITING) wakeUp(byItself = true)
                 show("Playing sound from $laptopName")
-                Speaker.update { it.copy(phase = Phase.CONNECTED, laptop = laptopName, problem = null) }
+                Speaker.update { it.copy(phase = Phase.CONNECTED, laptop = laptopName, problem = null, clue = null) }
             }
 
             override fun onButtonsWork(work: Boolean) = ifCurrent { Speaker.update { it.copy(buttonsWork = work) } }
@@ -159,11 +160,16 @@ class SpeakerService : Service() {
                 main.post(watchSound)
             }
 
-            override fun onPart(part: Part) = ifCurrent { Speaker.update { it.copy(part = part) } }
+            override fun onPart(part: Part, together: Boolean) = ifCurrent { Speaker.update { it.copy(part = part, together = together) } }
+
+            override fun onClue(clue: Clue?) = ifCurrent {
+                // It may have connected while this was on its way.
+                Speaker.update { if (it.phase == Phase.CONNECTED || it.phase == Phase.OFF) it else it.copy(clue = clue) }
+            }
 
             override fun onWaiting() = ifCurrent {
                 rest()
-                Speaker.update { it.copy(phase = Phase.WAITING, held = false, problem = null, buttonsWork = false, part = Part.BOTH, player = null, song = null, timeline = null) }
+                Speaker.update { it.copy(phase = Phase.WAITING, held = false, problem = null, buttonsWork = false, part = Part.BOTH, together = false, player = null, song = null, timeline = null) }
                 show("Waiting for ${Speaker.state.laptop}")
             }
 
@@ -173,7 +179,8 @@ class SpeakerService : Service() {
                 stopSelf()
             }
         }
-        mine = SpeakerClient(laptop, store.phoneId, name, Speaker.playout, listener, Speaker.volume, LocalNetwork(this)::openSocket, waits = { Speaker.connectsItself })
+        val network = LocalNetwork(this)
+        mine = SpeakerClient(laptop, store.phoneId, name, Speaker.playout, listener, Speaker.volume, network::openSocket, waits = { Speaker.connectsItself }, around = network)
         val previous = client
         client = mine
         thread(name = "Network") {

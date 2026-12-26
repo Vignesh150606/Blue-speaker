@@ -4,6 +4,10 @@ import 'package:material_ui/material_ui.dart';
 abstract final class Shade {
   static const grille = Color(0xFF2348C7);
   static const hole = Color(0xFF0E1D63);
+
+  /// The hollow of the speaker, and its edge.
+  static const dish = Color(0xFF1F42BE);
+  static const rim = Color(0xFF3259DE);
   static const felt = Color(0xFFDCE3F5);
   static const paper = Color(0xFFF7F9FF);
   static const text = Color(0xFF101A45);

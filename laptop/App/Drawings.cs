@@ -40,14 +40,14 @@ public sealed class Grille : FrameworkElement
     public bool Split
     {
         get => _split;
-        set { if (_split != value) Ease(GapProperty, (_split = value) ? 40 : 0); }
+        set { if (_split != value) Ease(GapProperty, (_split = value) ? 24 : 0); }
     }
 
     /// <summary>Nothing is playing, so the holes close almost completely.</summary>
     public bool Asleep
     {
         get => _asleep;
-        set { if (_asleep != value) Ease(OpenProperty, (_asleep = value) ? 0.45 : 1); }
+        set { if (_asleep != value) Ease(OpenProperty, (_asleep = value) ? 0.7 : 1); }
     }
 
     public Grille()
@@ -96,6 +96,29 @@ public sealed class Grille : FrameworkElement
         wave[0] = Math.Sqrt(Math.Clamp(level, 0, 0.5) * 2);
     }
 
+    static readonly Brush Dish = MakeDish();
+
+    /// <summary>A shallow hollow: darker in the middle, lighter where its rim catches the light.</summary>
+    static RadialGradientBrush MakeDish()
+    {
+        Color deep = Color.FromRgb(0x1F, 0x42, 0xBE);
+        var brush = new RadialGradientBrush([new(deep, 0), new(deep, 0.55), new(Color.FromRgb(0x32, 0x59, 0xDE), 1)]);
+        brush.Freeze();
+        return brush;
+    }
+
+    void DrawDish(DrawingContext drawing, double radius, double gap)
+    {
+        Point middle = new(ActualWidth / 2, ActualHeight / 2);
+        foreach (int side in (int[])[-1, 1])
+        {
+            Point at = new(middle.X + side * gap / 2, middle.Y);
+            drawing.PushClip(new RectangleGeometry(new Rect(side < 0 ? at.X - radius : at.X, at.Y - radius, radius, radius * 2)));
+            drawing.DrawEllipse(Dish, null, at, radius, radius);
+            drawing.Pop();
+        }
+    }
+
     static double WaveAt(double[] wave, double distance)
     {
         double position = distance * (WaveLength - 1);
@@ -106,7 +129,10 @@ public sealed class Grille : FrameworkElement
     protected override void OnRender(DrawingContext drawing)
     {
         double gap = (double)GetValue(GapProperty), open = (double)GetValue(OpenProperty);
-        double radius = Math.Max(1, Math.Min(ActualWidth - gap, ActualHeight) / 2);
+        // Leaves room for the volume ring, and moves a little with the loudest beats, as a real speaker does.
+        double push = 1 + 0.02 * Math.Max(_left[0], _right[0]);
+        double radius = Math.Max(1, (Math.Min(ActualWidth, ActualHeight) / 2 - 16) * 0.82 * push);
+        DrawDish(drawing, radius * 1.07, gap);
         double spacing = radius / (RingsOut + 0.5), rowHeight = spacing * Math.Sqrt(3) / 2;
         int rows = (int)(radius / rowHeight);
         for (int row = -rows; row <= rows; row++)

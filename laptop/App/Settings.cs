@@ -9,7 +9,7 @@ namespace BlueSpeaker.App;
 public sealed class Settings
 {
     sealed record SavedPhone(byte[] Id, string Name, byte[] ProtectedSecret);
-    sealed record Saved(byte[] LaptopId, bool MuteLaptop, List<SavedPhone> Phones, List<string>? MutedDevices, SoundApp? SoundFrom = null, bool TwoPhones = false);
+    sealed record Saved(byte[] LaptopId, bool MuteLaptop, List<SavedPhone> Phones, List<string>? MutedDevices, SoundApp? SoundFrom = null, bool TwoPhones = false, Sharing? Sharing = null);
 
     static readonly string DefaultFile = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "BlueSpeaker", "settings.json");
@@ -21,8 +21,8 @@ public sealed class Settings
     public bool MuteLaptop { get; set; } = true;
     /// <summary>The one app to send to the phone, or null for all.</summary>
     public SoundApp? SoundFrom { get; set; }
-    /// <summary>Play on two phones, left and right, instead of on one.</summary>
-    public bool TwoPhones { get; set; }
+    /// <summary>What to do with more than one phone.</summary>
+    public Sharing Sharing { get; set; }
     public IReadOnlyList<PairedPhone> Phones { get; set; } = [];
     /// <summary>Outputs this app has muted and not yet restored. Not empty at start means the last run crashed.</summary>
     public List<string> MutedDevices { get; set; } = [];
@@ -37,7 +37,7 @@ public sealed class Settings
             MuteLaptop = saved.MuteLaptop;
             MutedDevices = saved.MutedDevices ?? [];
             SoundFrom = saved.SoundFrom;
-            TwoPhones = saved.TwoPhones;
+            Sharing = saved.Sharing ?? (saved.TwoPhones ? Sharing.Sides : Sharing.One); // before 0.6 there was only a switch for two
             Phones = [.. saved.Phones.Select(p => new PairedPhone(p.Id, p.Name,
                 ProtectedData.Unprotect(p.ProtectedSecret, null, DataProtectionScope.CurrentUser)))];
         }
@@ -54,7 +54,7 @@ public sealed class Settings
             var saved = new Saved(LaptopId, MuteLaptop,
                 [.. Phones.Select(p => new SavedPhone(p.PhoneId, p.Name,
                     ProtectedData.Protect(p.Secret, null, DataProtectionScope.CurrentUser)))],
-                [.. MutedDevices], SoundFrom, TwoPhones);
+                [.. MutedDevices], SoundFrom, Sharing == Sharing.Sides, Sharing);
             try
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(_file)!);

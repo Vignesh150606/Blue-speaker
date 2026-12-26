@@ -161,6 +161,22 @@ sealed class PhoneSession : IDisposable
         Volume = _wantedVolume;
     }
 
+    double _share = 1;
+    int _sharedVolume = -1;
+
+    /// <summary>
+    /// Follows the loudest phone, which goes from one volume to another. The share is worked out
+    /// anew only when something else set this volume, so that turning down to 0 and up again
+    /// brings back the same balance.
+    /// </summary>
+    public void TurnWith(int before, int now)
+    {
+        if (Volume is not { } volume) return;
+        if (volume != _sharedVolume && before > 0) _share = (double)volume / before;
+        AskForVolume((int)Math.Round(_share * now));
+        _sharedVolume = _wantedVolume;
+    }
+
     /// <param name="due">When block 0 is due to be heard, by <see cref="SpeakerServer.Clock"/>. 0 while one phone plays alone.</param>
     public void SendStatus(bool idle, long due, NowPlaying playing)
     {

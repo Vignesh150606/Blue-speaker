@@ -24,7 +24,9 @@ a:focus-visible { outline: 3px solid currentColor; outline-offset: 4px; border-r
 
 /* The top of the page is a loudspeaker, too large to fit. */
 .hero { position: relative; overflow: hidden; display: flex; align-items: center; min-height: min(88svh, 52rem); padding: 4rem var(--edge); background: var(--grille); color: var(--paper); }
-#speaker { position: absolute; top: 50%; right: 0; width: min(62vw, 60rem); aspect-ratio: 1; transform: translate(24%, -50%); cursor: pointer; }
+#speaker { position: absolute; top: 50%; right: 3vw; width: min(50vw, 86svh, 51rem); aspect-ratio: 1; transform: translateY(-50%); cursor: pointer; touch-action: pan-y; }
+#speaker.on-ring { cursor: grab; }
+#speaker.turning { cursor: grabbing; }
 .hero-text { position: relative; max-width: 37rem; pointer-events: none; }
 .hero-text a { pointer-events: auto; }
 .hero-text p { margin-top: 1.4rem; max-width: 31rem; color: var(--felt); font-size: 1.2rem; }
@@ -42,7 +44,22 @@ section { padding: clamp(3.5rem, 8vw, 7rem) var(--edge); }
 .qr { display: block; margin-top: 1rem; border: 1px solid var(--felt); border-radius: 8px; }
 .phone .qr, .phone .on-laptop, html:not(.phone) .on-phone { display: none; }
 
+.screen { display: block; width: 100%; height: auto; border-radius: 1.6rem; }
+.player { display: grid; grid-template-columns: minmax(0, 19rem) minmax(0, 34rem); gap: clamp(2.5rem, 9vw, 9rem); align-items: center; justify-content: center; }
+.player p, .together p, .laptop p { margin-top: 1.2rem; max-width: 34rem; }
+.together, .laptop { background: var(--hole); color: var(--felt); }
+.together { display: grid; grid-template-columns: minmax(0, 30rem) minmax(0, 38rem); gap: clamp(2.5rem, 7vw, 7rem); align-items: center; justify-content: space-between; }
+.together h2, .together h3, .laptop h2 { color: var(--paper); }
+.together h3 { margin-top: 2.4rem; }
+/* The two screens touch, so that their halves form one speaker. */
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 3px; }
+.pair .screen:first-child { border-radius: 1.6rem 0.3rem 0.3rem 1.6rem; }
+.pair .screen:last-child { border-radius: 0.3rem 1.6rem 1.6rem 0.3rem; }
+.laptop { padding-top: 0; }
+.laptop img { display: block; width: 100%; max-width: 68rem; height: auto; margin: 3rem auto 0; border-radius: 0.8rem; }
+
 .help { background: var(--felt); }
+.help .first { margin-top: 1rem; max-width: 38rem; }
 dl { display: grid; grid-template-columns: minmax(12rem, 1fr) 2.4fr; gap: 1.6rem 3rem; max-width: 62rem; margin: 2.4rem 0 0; }
 dt { font-size: 1.15rem; line-height: 1.5; }
 dd { margin: 0; max-width: 38rem; }
@@ -50,9 +67,20 @@ dd { margin: 0; max-width: 38rem; }
 .privacy p { max-width: 40rem; margin-top: 1.2rem; }
 footer { padding: 1.6rem var(--edge); background: var(--hole); color: var(--felt); font-size: 0.95rem; }
 
+@media (max-width: 76rem) {
+  #speaker { width: 42vw; }
+  .hero-text { max-width: 46vw; }
+}
 @media (max-width: 54rem) {
+  .hero-text { max-width: 37rem; }
   .hero { align-items: flex-start; min-height: 0; padding-top: 3rem; padding-bottom: 62vw; }
   #speaker { top: auto; bottom: 0; right: 50%; width: 118vw; transform: translate(50%, 56%); }
+  .player, .together { grid-template-columns: minmax(0, 1fr); }
+  .player > div { order: -1; }
+  .player .screen { max-width: 17rem; margin: 0 auto; }
+  .screen { border-radius: 1.2rem; }
+  .pair .screen:first-child { border-radius: 1.2rem 0.2rem 0.2rem 1.2rem; }
+  .pair .screen:last-child { border-radius: 0.2rem 1.2rem 1.2rem 0.2rem; }
   .steps { grid-template-columns: 1fr; gap: 2.8rem; }
   .steps p { max-width: 34rem; }
   dl { grid-template-columns: 1fr; gap: 0.3rem; }

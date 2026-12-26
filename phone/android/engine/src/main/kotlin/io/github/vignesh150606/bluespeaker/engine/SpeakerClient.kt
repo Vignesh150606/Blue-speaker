@@ -33,13 +33,16 @@ interface SpeakerListener {
     fun onStopped(reason: StopReason)
     /** Whether the laptop app is new enough to follow [SpeakerClient.press]. */
     fun onButtonsWork(work: Boolean)
-    fun onPart(part: Part)
+    /** Which side to play, and whether other phones play at the same time. */
+    fun onPart(part: Part, together: Boolean)
     /** What the laptop's player does, or null if the laptop does not know. */
     fun onPlayer(player: Player?)
     /** What the laptop plays, or null if its player does not say. Comes again when the cover is there. */
     fun onSong(song: Song?)
     /** Where the song is, or null if its player does not say. Comes again only when counting on would be wrong. */
     fun onTimeline(timeline: Timeline?)
+    /** Why the search takes so long, or null if there is no telling. Only comes while searching or waiting. */
+    fun onClue(clue: Clue?)
 }
 
 /** What the laptop's player is doing, and which buttons it follows right now. */
@@ -71,6 +74,9 @@ class SpeakerClient(
     private val waits: () -> Boolean = { false },
     /** Microseconds, by the same clock that tells [Playout.read] when sound is heard. */
     private val clock: () -> Long = { System.nanoTime() / 1000 },
+    /** For finding out why there is no laptop. Without it there are no clues. */
+    private val around: Surroundings? = null,
+    private val clueAfterMs: Long = 5000,
 ) {
     private val random = SecureRandom()
     private val keyId = Protocol.keyId(laptop.secret)
@@ -138,7 +144,7 @@ class SpeakerClient(
     private fun play(session: Session): StopReason? {
         listener.onConnected(session.laptopName, session.address)
         listener.onButtonsWork(false)
-        listener.onPart(Part.BOTH)
+        listener.onPart(Part.BOTH, false)
         listener.onPlayer(null)
         listener.onSong(null)
         listener.onTimeline(null)
@@ -155,8 +161,45 @@ class SpeakerClient(
 
     private var failure = StopReason.NOT_FOUND
 
+    /** Looks for the reason beside one search, so that the search itself never has to wait. */
+    private inner class Detective(private val patient: Boolean) {
+        @Volatile var beacons = 0
+        @Volatile var listening = false
+        @Volatile private var over = false
+        private val thread = around?.let { around ->
+            kotlin.concurrent.thread(isDaemon = true, name = "clues") {
+                try {
+                    Thread.sleep(clueAfterMs)
+                    while (!over) {
+                        val near = synchronized(targets) { targets.map { it.address } }
+                        val clue = findClue(beacons > 2, listening, near, laptop.port, around)
+                        if (over) break
+                        listener.onClue(clue)
+                        Thread.sleep(if (patient) 60_000 else 8000) // waiting has to go easy on the battery
+                    }
+                } catch (_: InterruptedException) {
+                    // The search ended.
+                }
+            }
+        }
+
+        fun stop() {
+            over = true
+            thread?.interrupt()
+        }
+    }
+
     /** Returns null after giving up, with the reason in [failure]. While [patient] it never gives up. */
     private fun connect(patient: Boolean): Session? {
+        val detective = Detective(patient)
+        try {
+            return search(patient, detective)
+        } finally {
+            detective.stop()
+        }
+    }
+
+    private fun search(patient: Boolean, detective: Detective): Session? {
         val startedAt = now()
         var unknownSince = 0L
         while (!stopped) {
@@ -169,6 +212,7 @@ class SpeakerClient(
                 continue
             }
             var keep = false
+            detective.listening = socket.localPort == Protocol.BEACON_PORT
             try {
                 socket.soTimeout = if (patient) 1000 else 50
                 val phoneNonce = ByteArray(16).also(random::nextBytes)
@@ -187,7 +231,8 @@ class SpeakerClient(
                     when (Protocol.setupType(packet)) {
                         Protocol.BEACON -> if (packet.size == 22 && packet.copyOfRange(6, 22).contentEquals(laptop.id)) {
                             // Answering a beacon at once is what gets through the laptop's firewall.
-                            targets.add(from)
+                            synchronized(targets) { targets.add(from) }
+                            detective.beacons++
                             send(socket, hello, from)
                         }
                         Protocol.WELCOME -> {
@@ -243,6 +288,7 @@ class SpeakerClient(
         private var buttonsWork = false
         private val shared = SharedClock()
         private var part = Part.BOTH
+        private var together = false
         private var player: Player? = null
 
         /** Returns why the laptop ended the session, or null if the connection was lost or [stop] was called. */
@@ -339,9 +385,10 @@ class SpeakerClient(
             val due = body.long
             if (pingTime != 0L) shared.add(pingTime, received, answered, held)
             playout.due = shared.offset?.takeIf { due != 0L }?.let { due - it.toLong() }
-            if (nowPart != part) {
+            if (nowPart != part || (due != 0L) != together) {
                 part = nowPart
-                listener.onPart(part)
+                together = due != 0L
+                listener.onPart(part, together)
             }
             if (body.remaining() < 1) return
             val nowPlayer = Player.of(body.get().toInt())

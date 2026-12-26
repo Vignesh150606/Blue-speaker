@@ -6,12 +6,17 @@ using System.Security.Cryptography;
 namespace BlueSpeaker.Core;
 
 /// <param name="CanShare">Whether its app is new enough to play together with another phone.</param>
-public sealed record PlayingPhone(string Name, Part Part, bool CanShare);
+/// <param name="Volume">In percent, or null if its app is too old to say.</param>
+/// <param name="Id">Tells phones with the same name apart. A phone that reconnects gets a new one.</param>
+public sealed record PlayingPhone(string Name, Part Part, bool CanShare, int? Volume, uint Id);
+
+/// <summary>What several phones do: the newest one plays alone, two play one side each, or all play everything.</summary>
+public enum Sharing { One, Sides, Room }
 
 public sealed record ServerOptions(byte[] LaptopId, string LaptopName, int Port = Protocol.DefaultLaptopPort);
 
 /// <summary>
-/// Announces this laptop, pairs phones and streams audio to one phone, or to two as left and right.
+/// Announces this laptop, pairs phones and streams audio to one phone, to two as left and right, or to a room full.
 /// Events can arrive on any thread.
 /// </summary>
 public sealed class SpeakerServer : IDisposable
@@ -21,7 +26,9 @@ public sealed class SpeakerServer : IDisposable
     const int StoppedAfterMs = 50;
     /// <summary>Some apps play silence forever. Stop sending after this much of it, to save the phone's battery.</summary>
     const int MaxSilentPackets = 400;
-    const int MaxPending = 4;
+    const int MaxPending = 8;
+    /// <summary>Each phone gets its own copy of the sound over Wi-Fi, about 1.7 Mbit a second.</summary>
+    public const int MaxRoom = 6;
 
     readonly ServerOptions _options;
     readonly IAudioSource _source;
@@ -32,10 +39,11 @@ public sealed class SpeakerServer : IDisposable
     readonly byte[] _block = new byte[Protocol.AudioBytes];
     readonly Thread _receiver;
     readonly System.Threading.Timer _timer;
-    /// <summary>The phones now playing, at most two. The first plays the left side, unless swapped.</summary>
+    /// <summary>The phones now playing, oldest first. With two sides, the first plays the left one unless swapped.</summary>
     readonly List<PhoneSession> _playing = [];
     readonly byte[] _side = new byte[Protocol.AudioBytes];
-    bool _twoPhones, _swapped;
+    bool _swapped;
+    Sharing _sharing;
     int _blockFill, _silentPackets;
     long _lastSound, _nextBeacon;
     /// <summary>Counts every block sent. With <see cref="_start"/> it gives each block its time.</summary>
@@ -99,24 +107,32 @@ public sealed class SpeakerServer : IDisposable
     public string PairingCode() => Protocol.PairingCode(_options.LaptopId, PairingSecret, Port,
         NetworkAddresses.Find().Take(4).Select(a => a.Address.GetAddressBytes()));
 
-    /// <summary>The first phone's volume in percent. Null without a phone, or if its app is too old to say.</summary>
-    public int? Volume { get { lock (_gate) return _playing.FirstOrDefault()?.Volume; } }
+    /// <summary>The loudest phone's volume in percent. Null without a phone, or if its app is too old to say.</summary>
+    public int? Volume { get { lock (_gate) return _playing.Max(s => s.Volume); } }
 
     /// <summary>100 is the most Android offers. Above that the phone makes the sound itself louder.</summary>
     public const byte MaxVolume = 200;
 
-    /// <summary>Sets the first phone's volume, and moves a second one by the same amount, so the balance stays.</summary>
+    /// <summary>Sets the loudest phone's volume and turns the others with it, so the balance between them stays.</summary>
     public void SetVolume(int percent)
     {
         lock (_gate)
         {
             if (Volume is not { } before) return;
             int now = Math.Clamp(percent, 0, MaxVolume);
-            foreach (PhoneSession session in _playing)
-            {
-                if (session.Volume is { } volume) session.AskForVolume(volume + now - before);
-                session.SendStatus(_idle, Due(), Now());
-            }
+            foreach (PhoneSession session in _playing) session.TurnWith(before, now);
+            SendStatuses();
+        }
+    }
+
+    /// <summary>Sets the volume of one of several phones.</summary>
+    public void SetVolume(uint id, int percent)
+    {
+        lock (_gate)
+        {
+            if (_playing.Find(s => s.Id == id) is not { Volume: not null } session) return;
+            session.AskForVolume(percent);
+            session.SendStatus(_idle, Due(), Now());
         }
     }
 
@@ -172,19 +188,24 @@ public sealed class SpeakerServer : IDisposable
 
     public IReadOnlyList<PlayingPhone> Playing
     {
-        get { lock (_gate) return [.. _playing.Select(s => new PlayingPhone(s.Phone.Name, s.Part, s.NeededDelayMs is not null))]; }
+        get { lock (_gate) return [.. _playing.Select(s => new PlayingPhone(s.Phone.Name, s.Part, s.NeededDelayMs is not null, s.Volume, s.Id))]; }
     }
 
-    /// <summary>Let a second phone join as the other side, instead of taking over.</summary>
-    public bool TwoPhones
+    static int PlacesFor(Sharing sharing) => sharing switch { Sharing.Room => MaxRoom, Sharing.Sides => 2, _ => 1 };
+
+    /// <summary>Whether another phone joins the ones that play, instead of taking over.</summary>
+    public Sharing Sharing
     {
-        get => _twoPhones;
+        get => _sharing;
         set
         {
             lock (_gate)
             {
-                _twoPhones = value;
-                if (!value && _playing.Count > 1) Remove(_playing[1], ByeReason.AnotherPhone);
+                if (_sharing == value) return;
+                // First send away those without a place, so that they do not change sides on their way out.
+                while (_playing.Count > PlacesFor(value)) Remove(_playing[^1], ByeReason.AnotherPhone);
+                _sharing = value;
+                AssignParts();
             }
             PlayingChanged?.Invoke();
         }
@@ -242,8 +263,9 @@ public sealed class SpeakerServer : IDisposable
     void AssignParts()
     {
         for (int i = 0; i < _playing.Count; i++)
-            _playing[i].Part = _playing.Count == 1 ? Part.Both : i == 0 == !_swapped ? Part.Left : Part.Right;
-        _sharedDelayMs = 0;
+            _playing[i].Part = _playing.Count == 1 || _sharing != Sharing.Sides ? Part.Both : i == 0 == !_swapped ? Part.Left : Part.Right;
+        // Others that keep playing must not jump because one phone came or went.
+        if (_playing.Count < 2) _sharedDelayMs = 0;
         SendStatuses();
     }
 
@@ -257,18 +279,18 @@ public sealed class SpeakerServer : IDisposable
 
     public const int BlockUs = 5000;
 
-    /// <summary>The clock that two phones agree on, in microseconds.</summary>
+    /// <summary>The clock that all phones agree on, in microseconds.</summary>
     public static long Clock() => (long)(System.Diagnostics.Stopwatch.GetTimestamp() / (System.Diagnostics.Stopwatch.Frequency / 1e6));
 
     /// <summary>
-    /// When block 0 is due to be heard, or 0 with fewer than two phones. Both phones get the same
+    /// When block 0 is due to be heard, or 0 with fewer than two phones. All phones get the same
     /// answer, and each works out for itself when to play a block to be heard on time.
     /// </summary>
     long Due()
     {
         if (_playing.Count < 2) return 0;
         int needed = _playing.Max(s => s.NeededDelayMs ?? 0);
-        // A change makes both phones jump, so leave some room, and shorten it only while nothing plays.
+        // A change makes all phones jump, so leave some room, and shorten it only while nothing plays.
         if (needed > _sharedDelayMs) _sharedDelayMs = needed + 20;
         return (long)_start + _sharedDelayMs * 1000L;
     }
@@ -534,7 +556,14 @@ public sealed class SpeakerServer : IDisposable
     void Admit(PhoneSession session)
     {
         int place = _playing.FindIndex(s => s.Phone.PhoneId.AsSpan().SequenceEqual(session.Phone.PhoneId));
-        bool share = _twoPhones && _playing.Append(session).All(s => s.NeededDelayMs is not null);
+        bool share = _playing.All(s => s.NeededDelayMs is not null) && session.NeededDelayMs is not null;
+        if (place < 0 && !share && _playing.Count > 1)
+        {
+            // Its app is too old to play in step. One old phone must not silence the others.
+            session.SendBye(ByeReason.AnotherPhone);
+            session.Dispose();
+            return;
+        }
         if (place >= 0)
         {
             _playing[place].Dispose();
@@ -542,7 +571,7 @@ public sealed class SpeakerServer : IDisposable
         }
         else
         {
-            while (_playing.Count > (share ? 1 : 0)) Remove(_playing[0], ByeReason.AnotherPhone);
+            while (_playing.Count > (share ? PlacesFor(_sharing) - 1 : 0)) Remove(_playing[0], ByeReason.AnotherPhone);
             _playing.Add(session);
         }
         session.FirstBlock = _blocks;

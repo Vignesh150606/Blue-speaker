@@ -36,6 +36,15 @@ class MainActivity : FlutterActivity() {
                 "disconnect" -> { SpeakerService.disconnect(this); result.success(null) }
                 "press" -> { SpeakerService.press(this, call.arguments as String); result.success(null) }
                 "jump" -> { SpeakerService.jump(this, (call.arguments as Number).toLong()); result.success(null) }
+                "networkSettings" -> {
+                    // The page with both Wi-Fi and the hotspot. Not every phone has it.
+                    try {
+                        startActivity(android.content.Intent(android.provider.Settings.ACTION_WIRELESS_SETTINGS))
+                    } catch (_: android.content.ActivityNotFoundException) {
+                        startActivity(android.content.Intent(android.provider.Settings.ACTION_SETTINGS))
+                    }
+                    result.success(null)
+                }
                 "resume" -> { SpeakerService.resume(this); result.success(null) }
                 "forget" -> { LaptopStore.get(this).remove(call.arguments as String); result.success(null) }
                 "mode" -> result.success(Speaker.playout.mode.name)
@@ -116,7 +125,7 @@ class MainActivity : FlutterActivity() {
 
     private fun describe(state: Speaker.State) = mapOf(
         "phase" to state.phase.name, "laptop" to state.laptop, "held" to state.held, "problem" to state.problem,
-        "buttonsWork" to state.buttonsWork, "part" to state.part.name,
+        "buttonsWork" to state.buttonsWork, "part" to state.part.name, "together" to state.together, "clue" to state.clue?.name,
         "hasNext" to (state.player?.hasNext ?: true), "hasPrevious" to (state.player?.hasPrevious ?: true),
         "timeline" to state.timeline?.let {
             mapOf("position" to it.at(System.nanoTime() / 1_000_000), "duration" to it.durationMs, "speed" to it.speed.toDouble(), "canSeek" to (state.player?.canSeek == true))
